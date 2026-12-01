@@ -7,13 +7,28 @@ const PG_UNIQUE_VIOLATION = '23505';
 const NICKNAME_COLUMN = 'nickname';
 const MAX_RETRIES = 5;
 
+interface PgDriverError {
+  code: string;
+  detail?: string;
+}
+
+function isPgDriverError(value: unknown): value is PgDriverError {
+  if (typeof value !== 'object' || value === null) return false;
+  const { code, detail } = value as Record<string, unknown>;
+  return (
+    typeof code === 'string' &&
+    (detail === undefined || typeof detail === 'string')
+  );
+}
+
 function isPgUniqueViolationOnColumn(err: unknown, column: string): boolean {
   if (!(err instanceof QueryFailedError)) return false;
-  const e = err as any;
+  const driverError: unknown = err.driverError;
+  if (!isPgDriverError(driverError)) return false;
   return (
-    e.code === PG_UNIQUE_VIOLATION &&
-    typeof e.detail === 'string' &&
-    e.detail.includes(column)
+    driverError.code === PG_UNIQUE_VIOLATION &&
+    driverError.detail !== undefined &&
+    driverError.detail.includes(column)
   );
 }
 
