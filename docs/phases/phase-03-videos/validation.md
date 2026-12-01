@@ -2,14 +2,15 @@
 kind: phase
 name: phase-03-videos
 status: dirty
-issue_count: 1
+issue_count: 0
 sources_mtime:
   docs/phases/phase-03-videos/context.md: "2026-12-01T17:03:26-03:00"
   docs/decisions/technical-decisions-phase-03-videos.md: "2026-12-01T17:01:20-03:00"
 issues:
   - id: AMB-13
-    status: open
+    status: resolved
     summary: "Enqueue failure after draft/failed→processing leaves video stuck in processing"
+    resolved_by: phase-03-videos/TD-01
   - id: AMB-12
     status: resolved
     summary: "Reprocess endpoint: no access/eligibility/concurrency contract beyond content failures"
@@ -155,7 +156,7 @@ _None._
 
 ### Ambiguities
 
-- **AMB-13** — The complete endpoint (TD-02 revisions AMB-11/IC-3; TD-11 transition (1)) and the reprocess endpoint (TD-12 revision AMB-12; TD-11 transition (5)) both do a **Postgres conditional update to `processing` and then enqueue a BullMQ job in Redis** — two writes on two stores with no transaction between them (TD-01 itself notes BullMQ gives up the "transactional enqueue" that pg-boss would offer). Nothing in context.md says what happens when the enqueue fails after the update succeeds (Redis down or timeout), or when Redis loses a job it accepted (restart without persistence). In both cases the video sits in `processing` with no job, and **there is no way out**: complete answers 409 `VIDEO_NOT_IN_UPLOAD`, reprocess answers 409 `VIDEO_NOT_REPROCESSABLE` (it only accepts `failed` + `PROCESSING_ERROR`), and BullMQ's stalled-job recovery only covers jobs that exist. Which order of the two writes, which HTTP response, and which recovery path the plan uses can't be inferred. Explicit choice (record as a TD-02/TD-12 revision, or a new TD via `/research` if you pick an outbox): (a) **compensating update**: enqueue after the conditional update; if enqueue fails, revert conditionally (`processing → draft` on complete, `processing → failed` + `PROCESSING_ERROR` on reprocess) and return 503 with a domain code, so the client can retry; Redis job loss is accepted as a documented risk (or covered by AOF persistence on the Redis container); (b) **transactional outbox**: write the job intent in the same Postgres transaction and have a relay publish it to BullMQ (adds a table and a poller); (c) **sweeper**: a periodic job finds videos in `processing` with no live BullMQ job older than N minutes and moves them to `failed` + `PROCESSING_ERROR`, so they become reprocessable; (d) accept the risk explicitly: no handling this phase, documented as a known gap and a backlog task.
+_None._
 
 ### Missing Decisions
 
@@ -212,3 +213,4 @@ _None._ _(`## UI Inventory` absent — check not applicable.)_
 - **AMB-10** _(resolved_by phase-03-videos/TD-02)_ — Option (b): owner-only list-parts endpoint, available only while the video is `draft`, backed by S3 `ListParts` on the stored `uploadId`, returning `partNumber`, `etag` and size per part — the client resumes even after closing the tab, re-uploading only missing parts with fresh presigned URLs. Complete takes the client-sent `parts[{ partNumber, etag }]` and the API calls `CompleteMultipartUpload` with that list. Recorded as a TD-02 revision.
 - **AMB-11** _(resolved_by phase-03-videos/TD-02)_ — Option (a), TD-11 state machine untouched: non-`draft` video on part-URLs / list-parts / complete → 409 `VIDEO_NOT_IN_UPLOAD`; complete does `draft → processing` via conditional update, so a concurrent second complete gets the same 409. Upload expired/aborted by the 2-day lifecycle (S3 `NoSuchUpload`) → 410 `UPLOAD_EXPIRED`, video stays `draft` (row cleanup is the AMB-6 deferred task). S3-rejected `parts[]` (`InvalidPart` / `InvalidPartOrder`) → 400 `INVALID_UPLOAD_PARTS`, video stays `draft`, client may retry. All use the phase-02-auth/TD-07 error envelope. Recorded as a TD-02 revision.
 - **AMB-12** _(resolved_by phase-03-videos/TD-12)_ — Option (a), as a TD-12 revision: reprocess is owner-only (other channel or missing → 404, TD-10 matrix). Any non-reprocessable state (`draft`, `processing`, `ready`, or `failed` with a content/size code) → 409 `VIDEO_NOT_REPROCESSABLE`. `failed → processing` is a conditional update (only while `failed` + `PROCESSING_ERROR`) that also clears `processing_error_code` and increments a persisted attempt counter, so a concurrent second call gets the same 409. Each reprocess enqueues a job with a fresh `jobId` `{videoId}-{n}` (`-` instead of `:`, which BullMQ forbids in custom ids), so the retained failed job does not dedup the new one. Success → 202 Accepted. Also closed the two non-blocking points as a TD-10 revision: presigned stream/download URLs valid for 1 h (env-configurable; expiry checked only at request start; client re-requests on 403), and download serves the normalized `playback.mp4` with `Content-Disposition: attachment; filename="{slug}.mp4"` (original not served this phase).
+- **AMB-13** _(resolved_by phase-03-videos/TD-01)_ — Option (a) + AOF, recorded as revisions of TD-01 and TD-12: order is conditional update to `processing`, then BullMQ `add`. If the `add` fails, a conditional compensating update restores the previous state (`draft` on complete; `failed` + `PROCESSING_ERROR` on reprocess, attempt counter not reverted) and the API answers 503 `QUEUE_UNAVAILABLE` so the client retries. The Compose Redis service runs with AOF persistence (`appendonly yes`) so accepted jobs survive a restart. Also closed the three points left for plan-build: thumbnail frame at 10% of duration (first frame if < 1 s), JPEG max width 1280 px keeping aspect (TD-07 revision); transcode fallback `libx264 -preset veryfast -crf 23` + AAC 128 kbps + `+faststart` (TD-09 revision); complete-time container signature must match any allowed format, not necessarily the declared `contentType` (TD-13 revision).

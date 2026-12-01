@@ -50,6 +50,10 @@ _Subprojects in scope:_
 
 **Libraries:** @nestjs/bullmq, bullmq
 
+**Revisions:**
+
+- 2026-12-01 — Fixa a falha de enfileiramento após a transição para `processing` (AMB-13), opção (a) + AOF: a ordem das escritas é (1) update condicional no Postgres para `processing`, (2) `add` do job no BullMQ. Se o `add` falhar (Redis fora do ar ou timeout), a API faz um **update condicional compensatório** (só aplica se o vídeo ainda estiver em `processing`) de volta ao estado anterior — `processing → draft` no complete (TD-02/TD-11 transição (1)); `processing → failed` com `processing_error_code = PROCESSING_ERROR` no reprocessamento (TD-12) — e responde **503** com código de domínio `QUEUE_UNAVAILABLE` (envelope de phase-02-auth/TD-07), para o cliente tentar de novo. O serviço Redis do Compose sobe com **persistência AOF** (`appendonly yes`) e volume, para os jobs aceitos sobreviverem a um restart. A perda de um job já aceito fora desses casos é risco aceito e documentado. _Rationale:_ BullMQ não oferece enqueue transacional com o Postgres; a compensação mantém a máquina de estados fechada de TD-11 sem outbox nem sweeper, e o AOF cobre o caso residual de restart do Redis.
+
 ---
 
 ## TD-02: Upload Protocol for up to 10GB with Resume
@@ -255,6 +259,7 @@ _Subprojects in scope:_
 **Revisions:**
 
 - 2026-12-01 — Fixa o endpoint da URL de entrada do ffprobe/ffmpeg (AMB-8): o worker gera a URL pré-assinada de leitura do objeto com o presigner **interno**, configurado com `S3_ENDPOINT` (nome do serviço no Compose), nunca com o presigner público de TD-04. A entrada continua sendo uma URL HTTP com suporte a `Range` (sem `pipe:0`), preservando o probe e a extração de frame sem baixar o arquivo inteiro. _Rationale:_ a URL assinada para `S3_PUBLIC_ENDPOINT` não é alcançável de dentro do container do worker; o stream via stdin perderia o seek por range que justifica esta opção.
+- 2026-12-01 — Fixa o frame e o formato do thumbnail: o frame é extraído em **10% da duração** (`-ss` antes de `-i`, seek por range); se a duração for **menor que 1 s**, usa o **primeiro frame**. Saída **JPEG** com **largura máxima de 1280 px**, mantendo a proporção (sem upscale de vídeos mais estreitos). _Rationale:_ o primeiro frame costuma ser preto ou um fade-in; 10% é um ponto representativo e barato de buscar, e 1280 px cobre a exibição sem gerar thumbnails pesados.
 
 ---
 
@@ -317,6 +322,10 @@ _Subprojects in scope:_
 **Recommendation:** **Option B (single normalized MP4, remux-first)** — this is the smallest step that *reliably* meets "streaming without full download" for arbitrary uploads. Option A silently fails on common inputs, and Option C's multi-rendition pipeline is a scope jump this phase does not need. To keep the door open for HLS later without a contract break, expose playback through an API endpoint that returns a playback URL (TD-10) instead of hard-coding object URLs in the frontend.
 
 **Decision:** B (single normalized MP4, H.264/AAC with `+faststart`; remux when compatible, transcode otherwise)
+
+**Revisions:**
+
+- 2026-12-01 — Fixa os parâmetros do transcode: quando o remux não basta (codec de vídeo ≠ H.264 ou de áudio ≠ AAC), o worker transcodifica com vídeo **H.264 via `libx264` (`-preset veryfast -crf 23`)** e áudio **AAC 128 kbps**, sempre com **`-movflags +faststart`**. Vídeo sem faixa de áudio continua sem áudio. _Rationale:_ `veryfast`/CRF 23 equilibra tempo de CPU e qualidade para um único rendition; fixar os valores torna o pipeline determinístico e testável com fixtures.
 
 ---
 
@@ -433,6 +442,7 @@ _Subprojects in scope:_
 
 - 2026-12-01 — Difere explicitamente a limpeza de rascunhos parados (AMB-6): nesta fase fica **apenas** a regra de lifecycle do bucket `AbortIncompleteMultipartUpload` após 2 dias. A linha `draft` e o slug de um upload abandonado permanecem no banco; o job de limpeza dessas linhas (o "stale-draft cleanup após 7 dias" sugerido na Recommendation) **não** faz parte da fase 03 e vai para o backlog como tarefa separada. _Rationale:_ o lifecycle já impede o vazamento de storage, que é o custo real; linhas `draft` órfãs são baratas e a política de limpeza (apagar × marcar `failed`, mecanismo, limiar) merece decisão própria.
 - 2026-12-01 — Fixa o contrato do endpoint de reprocessamento (AMB-12): (1) **acesso**: somente o dono do canal (usuário autenticado). Vídeo de outro canal ou inexistente → 404 (mesma matriz do TD-10). (2) **elegibilidade**: só `failed` com `processing_error_code = PROCESSING_ERROR` é reprocessável. Qualquer outro estado (`draft`, `processing`, `ready`, ou `failed` com `INVALID_CONTENT` / `INVALID_SIZE` / `UNSUPPORTED_FORMAT` / `NO_VIDEO_STREAM`) → 409 `VIDEO_NOT_REPROCESSABLE` (envelope de phase-02-auth/TD-07). (3) **concorrência**: a transição `failed → processing` é um update condicional (`WHERE processing_status = 'failed' AND processing_error_code = 'PROCESSING_ERROR'`). Se nenhuma linha for afetada, a resposta é o mesmo 409, então a segunda chamada concorrente recebe 409. O mesmo update limpa `processing_error_code` (fica `NULL`) e incrementa um contador de tentativas persistido no vídeo. (4) **job**: cada reprocessamento enfileira um job com `jobId` novo `{videoId}-{n}`, em que `n` é o contador incrementado no passo (3). O job antigo que falhou fica retido pela dedup do BullMQ e não bloqueia o novo. O separador é `-`, não `:`, porque o BullMQ proíbe `:` em `jobId` customizado (separador de chave Redis). (5) **sucesso** → `202 Accepted`. _Rationale:_ o mesmo padrão de update condicional do complete (AMB-11) dá idempotência sob concorrência sem lock explícito. O `jobId` por tentativa evita que o job antigo, retido por `removeOnFail`, transforme o re-enqueue num no-op silencioso.
+- 2026-12-01 — Fixa a compensação de enfileiramento no reprocessamento (AMB-13), opção (a), espelhando a revisão AMB-13 de TD-01: se o `add` do job `{videoId}-{n}` no BullMQ falhar depois do update condicional `failed → processing`, a API faz um update condicional compensatório `processing → failed` restaurando `processing_error_code = PROCESSING_ERROR` (o vídeo continua reprocessável) e responde **503** `QUEUE_UNAVAILABLE`. O contador de tentativas incrementado no passo (3) não é revertido — o próximo reprocessamento usa `n + 1`, o que mantém o `jobId` único. _Rationale:_ sem a compensação o vídeo ficaria preso em `processing` sem job, e o endpoint só aceita `failed` + `PROCESSING_ERROR`, então não haveria saída.
 
 ---
 
@@ -464,6 +474,10 @@ _Subprojects in scope:_
 **Recommendation:** **Option B (declared allowlist + signature sniff at complete + ffprobe authority)** — every gate is placed at the earliest point where its information exists: honest mistakes stop at initiate with zero bytes moved, lying clients stop synchronously at complete before consuming a queue slot, and ffprobe catches whatever a signature cannot (audio-only, corrupt, zero-length). Contract values: **containers** MP4/M4V/MOV (ISO-BMFF) and WebM/MKV (Matroska); **declared MIME** `video/mp4`, `video/quicktime`, `video/webm`, `video/x-matroska` with extensions `.mp4 .m4v .mov .webm .mkv`; **size** `1 ≤ size ≤ 10 GiB` (10,737,418,240 bytes) declared at initiate and re-checked with `HeadObject` at complete (already in TD-02); **ffprobe acceptance** = `format_name` ∈ {`mov,mp4,m4a,3gp,3g2,mj2`, `matroska,webm`} AND ≥1 video stream AND `duration > 0`. Codecs are **not** restricted here, because TD-09 normalizes any decodable codec. Content rejections (at complete or in the worker) are permanent: delete the object, `processing_status = failed` with a user-safe error code, no retry and no reprocess, which is a scoped exception to TD-12's "keep the original" rule (reprocessing cannot fix a non-video). Option A is a legitimate simplification if you accept async-only rejection.
 
 **Decision:** B (declared allowlist `video/mp4`, `video/quicktime`, `video/webm`, `video/x-matroska` and size 1 byte–10 GiB at initiate; container signature check on the first 4 KB at complete → 422, object deleted, no job enqueued; ffprobe in the worker as final authority: allowed container, ≥1 video stream, duration > 0)
+
+**Revisions:**
+
+- 2026-12-01 — Fixa a relação entre assinatura e MIME declarado: a assinatura do container verificada nos primeiros 4 KB no complete precisa corresponder a **qualquer um dos formatos permitidos** (ISO-BMFF ou Matroska/WebM); **não** precisa coincidir com o `contentType` declarado no initiate. Assinatura fora da allowlist → 422 `INVALID_CONTENT` (sem mudança). _Rationale:_ navegadores e SOs rotulam MIME de forma inconsistente (`.mkv`/`.webm`, `.mov`/`.mp4` compartilham containers); exigir correspondência exata rejeitaria uploads válidos sem ganho de segurança, já que o ffprobe é a autoridade final.
 
 ---
 
