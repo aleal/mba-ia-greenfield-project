@@ -3,7 +3,7 @@ kind: phase
 name: phase-03-videos
 sources_mtime:
   docs/project-plan.md: "2026-12-01T15:51:02-03:00"
-  docs/decisions/technical-decisions-phase-03-videos.md: "2026-12-01T16:41:56-03:00"
+  docs/decisions/technical-decisions-phase-03-videos.md: "2026-12-01T16:47:02-03:00"
   docs/decisions/technical-decisions-openapi-docs-nestjs.md: "2026-12-01T15:52:26-03:00"
   docs/phases/phase-01-configuracao-base/context.md: "2026-12-01T15:52:26-03:00"
   docs/phases/phase-02-auth/context.md: "2026-12-01T15:52:26-03:00"
@@ -32,40 +32,41 @@ sources_mtime:
 
 **Out of scope:** _Not specified._
 **Deliverables:** upload de até 10GB funcional, processamento automático do vídeo, streaming funcionando, URLs únicas geradas.
-**Affected subprojects:** _The phase body names no subproject paths explicitly._
+**Affected subprojects:** _None named explicitly in this phase's section of project-plan.md._
 **Deferred subprojects:** _None._
-**Sequencing notes:** "> Depende de: Fase 01, Fase 02". Intro sentence: "Upload de arquivos grandes sem travar o sistema, processamento automático do vídeo e geração de URL única."
+**Sequencing notes:** > Depende de: Fase 01, Fase 02 — Intro sentence: "Upload de arquivos grandes sem travar o sistema, processamento automático do vídeo e geração de URL única."
 
 **Neighbors (for boundary detection only):**
 
-- **Phase 02:** Cadastro, Login e Gerenciamento de Conta (Depende de: Fase 01)
-- **Phase 04:** Gerenciamento de Vídeos e Canal (Depende de: Fase 02, Fase 03)
+- **Phase 02:** Fluxo completo de criação de conta, confirmação por e-mail, login, logout e recuperação de senha. (Depende de: Fase 01)
+- **Phase 04:** Edição das informações do vídeo, fluxo de rascunho e publicação, painel de administração do canal e página pública. (Depende de: Fase 02, Fase 03)
 
 ## Decisions Index
 
-| Ref | Source | Scope | Topic | Status | Decision | Libraries | Renders in | Capability |
-|-----|--------|-------|-------|--------|----------|-----------|------------|------------|
-| phase-03-videos/TD-01 | phase | Backend | Processing Queue Technology | decided | A (BullMQ + Redis via `@nestjs/bullmq`) | @nestjs/bullmq, bullmq | — | Serviço de processamento em segundo plano (filas) |
-| phase-03-videos/TD-02 | phase | Cross-layer | Upload Protocol for up to 10GB with Resume | decided | A (S3 multipart with presigned part URLs, direct-to-storage — the API never receives video bytes) | @aws-sdk/client-s3, @aws-sdk/s3-request-presigner | — | Upload de vídeos com suporte a arquivos de até 10GB sem impacto na performance |
-|     └─ Last revision: 2026-12-01 — Fixa a regra de tamanho no complete (IC-3): após o `CompleteMultipartUpload`, a … | | | | | | | | |
-| phase-03-videos/TD-03 | phase | Backend | Bucket and Object Key Layout | decided | A (single private bucket; keys `videos/{videoUuid}/original`, `videos/{videoUuid}/playback.mp4`, `videos/{videoUuid}/thumbnail.jpg`) | — | — | Serviço de armazenamento de arquivos (vídeos e thumbnails) |
-| phase-03-videos/TD-04 | phase | Backend | Storage Endpoint Resolution for Presigned URLs (Docker vs… | decided | A (internal `S3_ENDPOINT` = Compose service name + `S3_PUBLIC_ENDPOINT` for client-facing presigned URLs) | @aws-sdk/client-s3, @aws-sdk/s3-request-presigner | — | Transversal — covers: "Serviço de armazenamento de arquivos (vídeos e thumbnails)", "Upload de vídeos com suporte a arquivos de até 10GB sem impacto na performance", "Reprodução via streaming (sem necessidade de download completo)" |
-|     └─ Last revision: 2026-12-01 — Fixa qual endpoint assina cada URL pré-assinada (AMB-8): **dois presigners**. (1… | | | | | | | | |
-| phase-03-videos/TD-05 | phase | Repo-wide | Local MinIO Image Source | decided | A (last official MinIO image, pinned, with a `compose.yaml` comment explaining the pin) | — | — | Serviço de armazenamento de arquivos (vídeos e thumbnails) |
-| phase-03-videos/TD-06 | phase | Backend | Video Worker Runtime Topology | decided | A (same codebase, separate entrypoint and own Compose container with ffmpeg installed) | — | — | Transversal — covers: "Processamento automático do vídeo após upload (extração de duração e metadados)", "Geração automática de thumbnail a partir de um frame do vídeo" |
-| phase-03-videos/TD-07 | phase | Backend | FFmpeg Integration and Input Access | decided | A (`execFile` of ffprobe/ffmpeg with presigned-URL input) | — | — | Transversal — covers: "Processamento automático do vídeo após upload (extração de duração e metadados)", "Geração automática de thumbnail a partir de um frame do vídeo" |
-|     └─ Last revision: 2026-12-01 — Fixa o endpoint da URL de entrada do ffprobe/ffmpeg (AMB-8): o worker gera a URL… | | | | | | | | |
-| phase-03-videos/TD-08 | phase | Cross-layer | Unique Public Video Identifier (URL Slug) | decided | A (random 11-char base64url slug, DB unique constraint, regenerate and retry on collision) | — | — | URL única por vídeo, sem conflito com outros vídeos |
-| phase-03-videos/TD-09 | phase | Cross-layer | Playback Format for Streaming | decided | B (single normalized MP4, H.264/AAC with `+faststart`; remux when compatible, transcode otherwise) | — | — | Reprodução via streaming (sem necessidade de download completo) |
-| phase-03-videos/TD-10 | phase | Cross-layer | Delivery Mechanism for Streaming and Download | decided | A (short-lived presigned GET URLs issued by the API; download uses the same mechanism with `Content-Disposition: attachment`; the delivered file is `playback.mp4`) | @aws-sdk/s3-request-presigner | — | Transversal — covers: "Reprodução via streaming (sem necessidade de download completo)", "Download do vídeo pelo usuário" |
-|     └─ Last revision: 2026-12-01 — Fixa a matriz de acesso desta fase (AMB-2): somente o dono do canal (usuário auten… | | | | | | | | |
-| phase-03-videos/TD-11 | phase | Cross-layer | Video Status Model | decided | B (orthogonal `processing_status`; publication/visibility lives in its own column in phase 04) | — | — | Transversal — covers: "Pré-cadastro automático do vídeo como rascunho ao iniciar o upload", "Processamento automático do vídeo após upload (extração de duração e metadados)" |
-|     └─ Last revision: 2026-12-01 — Define a superfície de leitura do status para o dono (AMB-9): a fase 03 entrega … | | | | | | | | |
-| phase-03-videos/TD-12 | phase | Backend | Processing Failure and Abandoned-Upload Policy | decided | A (3 attempts with exponential backoff starting at 30s; permanent errors such as invalid files fail immediately without retry; owner-triggered reprocess endpoint; bucket lifecycle aborts incomplete multipart uploads after 2 days) | bullmq, @aws-sdk/client-s3 | — | Transversal — covers: "Processamento automático do vídeo após upload (extração de duração e metadados)", "Upload de vídeos com suporte a arquivos de até 10GB sem impacto na performance" |
-|     └─ Last revision: 2026-12-01 — Difere explicitamente a limpeza de rascunhos parados (AMB-6): nesta fase fica **ap… | | | | | | | | |
-| phase-03-videos/TD-13 | phase | Cross-layer | Upload Input Acceptance Policy and Content Validation | decided | B (declared allowlist `video/mp4`, `video/quicktime`, `video/webm`, `video/x-matroska` and size 1 byte–10 GiB at initiate; container signature check on the first 4 KB at complete → 422, object deleted, no job enqueued; ffprobe in the worker as final authority: allowed container, ≥1 video stream, duration > 0) | — | — | Transversal — covers: "Upload de vídeos com suporte a arquivos de até 10GB sem impacto na performance", "Processamento automático do vídeo após upload (extração de duração e metadados)" |
-| phase-03-videos/TD-14 | phase | Backend | Test Strategy for the Queue Consumer, Video Worker and FFmp… | decided | A (pyramid on real Compose infra — Postgres, Redis, MinIO — plus real ffmpeg and tiny committed fixtures generated by script; ffmpeg installed in `Dockerfile.dev` so tests run in the container) | — | — | Transversal — covers: "Serviço de processamento em segundo plano (filas)", "Serviço de armazenamento de arquivos (vídeos e thumbnails)", "Processamento automático do vídeo após upload (extração de duração e metadados)", "Geração automática de thumbnail a partir de um frame do vídeo" |
-|     └─ Last revision: 2026-12-01 — Fixa como os testes dentro do container exercitam URLs pré-assinadas (IC-1): as UR… | | | | | | | | |
+| Ref | Source | Scope | Topic | Status | Decision | Libraries |
+|-----|--------|-------|-------|--------|----------|-----------|
+| phase-03-videos/TD-01 | phase | Backend | Processing Queue Technology | decided | A (BullMQ + Redis via @nestjs/bullmq) | @nestjs/bullmq, bullmq |
+| phase-03-videos/TD-02 | phase | Cross-layer | Upload Protocol for up to 10GB with Resume | decided | A (S3 multipart, presigned part URLs, direct-to-storage) | @aws-sdk/client-s3, @aws-sdk/s3-request-presigner |
+|     └─ Last revision: 2026-12-01 — Fixa a regra de tamanho no complete (IC-3): após o `CompleteMultipartUpload`, a… | | | | | | |
+| phase-03-videos/TD-03 | phase | Backend | Bucket and Object Key Layout | decided | A (single private bucket, videos/{videoUuid}/... keys) | — |
+| phase-03-videos/TD-04 | phase | Backend | Storage Endpoint Resolution for Presigned URLs (Docker vs B… | decided | A (internal S3_ENDPOINT + S3_PUBLIC_ENDPOINT) | @aws-sdk/client-s3, @aws-sdk/s3-request-presigner |
+|     └─ Last revision: 2026-12-01 — Fixa qual endpoint assina cada URL pré-assinada (AMB-8): **dois presigners**… | | | | | | |
+| phase-03-videos/TD-05 | phase | Repo-wide | Local MinIO Image Source | decided | A (last official MinIO image, pinned) | — |
+| phase-03-videos/TD-06 | phase | Backend | Video Worker Runtime Topology | decided | A (same codebase, separate entrypoint + own container with ffmpeg) | — |
+| phase-03-videos/TD-07 | phase | Backend | FFmpeg Integration and Input Access | decided | A (execFile ffprobe/ffmpeg, presigned-URL input) | — |
+|     └─ Last revision: 2026-12-01 — Fixa o endpoint da URL de entrada do ffprobe/ffmpeg (AMB-8): o worker gera a… | | | | | | |
+| phase-03-videos/TD-08 | phase | Cross-layer | Unique Public Video Identifier (URL Slug) | decided | A (random 11-char base64url slug, unique constraint, retry) | — |
+| phase-03-videos/TD-09 | phase | Cross-layer | Playback Format for Streaming | decided | B (single normalized MP4 H.264/AAC +faststart) | — |
+| phase-03-videos/TD-10 | phase | Cross-layer | Delivery Mechanism for Streaming and Download | decided | A (short-lived presigned GET URLs; download via Content-Disposition) | @aws-sdk/s3-request-presigner |
+|     └─ Last revision: 2026-12-01 — Fixa a matriz de acesso desta fase (AMB-2): somente o dono do canal (usuário… | | | | | | |
+| phase-03-videos/TD-11 | phase | Cross-layer | Video Status Model | decided | B (orthogonal processing_status) | — |
+|     └─ Last revision: 2026-12-01 — Define a superfície de leitura do status para o dono (AMB-9): a fase 03 entrega… | | | | | | |
+| phase-03-videos/TD-12 | phase | Backend | Processing Failure and Abandoned-Upload Policy | decided | A (3 attempts exp. backoff; reprocess endpoint; 2-day multipart abort) | bullmq, @aws-sdk/client-s3 |
+|     └─ Last revision: 2026-12-01 — Difere explicitamente a limpeza de rascunhos parados (AMB-6): nesta fase fica… | | | | | | |
+| phase-03-videos/TD-13 | phase | Cross-layer | Upload Input Acceptance Policy and Content Validation | decided | B (declared allowlist + signature check at complete + ffprobe authority) | — |
+| phase-03-videos/TD-14 | phase | Backend | Test Strategy for Queue Consumer, Video Worker and FFmpeg P… | decided | A (pyramid on real Compose infra + real ffmpeg + tiny fixtures) | — |
+|     └─ Last revision: 2026-12-01 — Fixa como os testes dentro do container exercitam URLs pré-assinadas (IC-1): as… | | | | | | |
+| phase-03-videos/TD-15 | phase | Backend | Worker Output Write Path (Scratch Disk and Upload of playba… | pending | — | — |
 
 _Source files:_
 
@@ -75,12 +76,12 @@ _Source files:_
 
 | Capability (from project-plan.md) | Covered by |
 |-----------------------------------|------------|
-| Serviço de armazenamento de arquivos (vídeos e thumbnails) | phase-03-videos/TD-03, phase-03-videos/TD-04, phase-03-videos/TD-05, phase-03-videos/TD-14 |
+| Serviço de armazenamento de arquivos (vídeos e thumbnails) | phase-03-videos/TD-03, phase-03-videos/TD-04, phase-03-videos/TD-05, phase-03-videos/TD-14, phase-03-videos/TD-15 |
 | Serviço de processamento em segundo plano (filas) | phase-03-videos/TD-01, phase-03-videos/TD-14 |
 | Upload de vídeos com suporte a arquivos de até 10GB sem impacto na performance | phase-03-videos/TD-02, phase-03-videos/TD-04, phase-03-videos/TD-12, phase-03-videos/TD-13 |
 | Pré-cadastro automático do vídeo como rascunho ao iniciar o upload | phase-03-videos/TD-11 |
-| Processamento automático do vídeo após upload (extração de duração e metadados) | phase-03-videos/TD-06, phase-03-videos/TD-07, phase-03-videos/TD-11, phase-03-videos/TD-12, phase-03-videos/TD-13, phase-03-videos/TD-14 |
-| Geração automática de thumbnail a partir de um frame do vídeo | phase-03-videos/TD-06, phase-03-videos/TD-07, phase-03-videos/TD-14 |
+| Processamento automático do vídeo após upload (extração de duração e metadados) | phase-03-videos/TD-06, phase-03-videos/TD-07, phase-03-videos/TD-11, phase-03-videos/TD-12, phase-03-videos/TD-13, phase-03-videos/TD-14, phase-03-videos/TD-15 |
+| Geração automática de thumbnail a partir de um frame do vídeo | phase-03-videos/TD-06, phase-03-videos/TD-07, phase-03-videos/TD-14, phase-03-videos/TD-15 |
 | URL única por vídeo, sem conflito com outros vídeos | phase-03-videos/TD-08 |
 | Reprodução via streaming (sem necessidade de download completo) | phase-03-videos/TD-04, phase-03-videos/TD-09, phase-03-videos/TD-10 |
 | Download do vídeo pelo usuário | phase-03-videos/TD-10 |
