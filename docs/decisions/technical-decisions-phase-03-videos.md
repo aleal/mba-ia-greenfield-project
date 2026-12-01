@@ -1,7 +1,7 @@
 ---
 scope_type: phase
 related_phases: [3]
-status: decided
+status: pending
 date: 2026-12-01
 scope_description: "Backend for video upload and processing: processing queue, resumable upload of up to 10GB straight to S3-compatible storage, bucket/key layout, video worker (ffprobe/ffmpeg), unique video URL, streaming and download delivery, and the video status lifecycle including failure handling."
 ---
@@ -498,6 +498,37 @@ _Subprojects in scope:_
 
 ---
 
+## TD-15: Worker Output Write Path (Scratch Disk and Upload of `playback.mp4` / Thumbnail)
+
+**Scope:** Backend
+
+**Capability:** Transversal — covers: "Processamento automático do vídeo após upload (extração de duração e metadados)", "Geração automática de thumbnail a partir de um frame do vídeo", "Serviço de armazenamento de arquivos (vídeos e thumbnails)"
+
+**Context:** TD-07 settles the worker's *input* side (presigned, range-capable URL from the internal presigner). Nothing settles the *output* side, and two hard constraints make it a strategic choice: (1) `-movflags +faststart` (TD-09) makes ffmpeg rewrite the finished file to move the `moov` atom to the front, so the output **must be a seekable file**. It cannot go to stdout, so the worker needs **local scratch disk** about the size of the output (up to ~10 GiB for a remuxed 10 GiB upload; a transcode can come out larger or smaller than the input). (2) `PutObject` is capped at **5 GiB** on S3 and MinIO, so a 6–10 GiB `playback.mp4` needs a **multipart upload**. As things stand, a valid 6–10 GiB upload would reach `processing` and fail on every attempt, ending in `PROCESSING_ERROR`. Cleanup must also survive TD-12's 3 attempts: a SIGKILL or OOM in the middle of a job skips any `finally`, and the retry may run on the same container or another replica. The scratch location is a cross-component contract: a new env key in the Joi schema, a mount in `compose.yaml`, and the path the worker code writes to. Writing a fragmented MP4 (`frag_keyframe+empty_moov`) to stdout would avoid the disk, but it changes the playback format decided in TD-09, so it is not considered here. Depends on TD-02 (part size), TD-03 (keys), TD-06 (worker container), TD-07/TD-09 (ffmpeg invocations) and TD-12 (retries, lifecycle rule).
+
+**Options:**
+
+### Option A: Dedicated per-container scratch volume + per-job directory, upload with `@aws-sdk/lib-storage` `Upload`
+- New key `WORKER_SCRATCH_DIR` (e.g. `/var/lib/streamtube/scratch`), mounted in the `video-worker` service as a volume private to each container (an anonymous volume, not shared between replicas). Each attempt uses `{WORKER_SCRATCH_DIR}/{videoId}/`. The directory is deleted with `rm -rf` **at the start** of the attempt (clears what a killed earlier attempt left behind; `jobId = videoId` means only one active job per video) and again in `finally`. On boot the worker empties the whole scratch dir, which is safe because nobody else uses it. Both outputs go up through `new Upload({ client, params: { Bucket, Key, Body: fs.createReadStream(path), ContentType }, partSize: 64 MiB, queueSize: 4 })`. The library sends a single `PutObject` when the body is smaller than one part (the thumbnail) and a multipart upload otherwise (`playback.mp4`: 10 GiB / 64 MiB = 160 parts). With `leavePartsOnError: false` (the default) it calls `AbortMultipartUpload` when it fails.
+- **Pros:** One code path for both outputs, with no part, ETag or abort bookkeeping to write. Part size matches TD-02 (64 MiB), so it is one number for the whole bucket. Memory per job is bounded at about `queueSize × partSize` (≈ 256 MiB). Scratch size is set by the volume, not by Docker's image storage. Cleanup covers the three cases: normal end, error, and a killed process (start-of-attempt wipe plus boot sweep). An upload cut off by a kill leaves an incomplete multipart upload, which TD-12's 2-day `AbortIncompleteMultipartUpload` rule already removes.
+- **Cons:** Adds one dependency (`@aws-sdk/lib-storage`, maintained in the same monorepo as `client-s3`, versions move together). A failed upload restarts from zero on the next attempt (parts are not reused across attempts). Disk budget = worker concurrency × ~10 GiB + margin, which must be documented next to the concurrency setting.
+
+### Option B: Same scratch policy as A, manual multipart on `@aws-sdk/client-s3`
+- `CreateMultipartUpload`, then `UploadPart` for each 64 MiB range of the file (`fs.createReadStream(path, { start, end })` with `ContentLength`), with our own concurrency limit, then `CompleteMultipartUpload` with the collected ETags and `AbortMultipartUpload` in `catch`. Thumbnail via a plain `PutObject`.
+- **Pros:** No new dependency. Full control: parts can be read straight from the file without buffering in memory, and an attempt could in principle reuse parts already uploaded (`ListParts`).
+- **Cons:** Re-implements what `Upload` already does (concurrency, ETag order, abort, small-body fallback), with more surface to test. Reusing parts across attempts is not worth much here: ffmpeg rewrites the output on every attempt and byte-identical output is not guaranteed, so a reused part could be corrupt. Two code paths (single PUT and multipart).
+
+### Option C: `os.tmpdir()` in the container's writable layer, upload with `lib-storage` `Upload`
+- No new env key or mount: the worker writes to `/tmp/{videoId}/` inside the container filesystem, with the same `rm -rf` at start and in `finally`, and the same `Upload` as in A.
+- **Pros:** No change to `compose.yaml` or the env schema. The least wiring.
+- **Cons:** 10 GiB files go into the overlay writable layer, which shares space with Docker's images and is slow for heavy writes. Nothing makes the space visible or limited, so disk-full shows up as a random ffmpeg error. Leftovers from a killed process survive `docker restart` and only go away when the container is recreated. `tmpfs` is not an alternative: it lives in RAM, and 10 GiB of RAM per job is not viable.
+
+**Recommendation:** **Option A (dedicated per-container scratch volume + per-job dir + `lib-storage` `Upload`, 64 MiB parts)** — it is the only option that gives the 10 GiB output a known, visible home and cleans it up even when the process is killed, while reusing the part size of TD-02 and leaving the multipart mechanics to the official library instead of rewriting them. Write order inside the job: generate thumbnail and `playback.mp4` in the scratch dir → upload both to the TD-03 keys (deterministic keys, overwritten on retry) with `ContentType` `image/jpeg` / `video/mp4` so TD-10's presigned GET serves the right type → only then the conditional status transition to `ready` (TD-11/TD-12). Check that TD-12's lifecycle rule covers the `videos/` prefix, so it also catches an output upload cut off mid-way. Option B is worth it only if profiling shows `Upload`'s buffering (≈ 256 MiB per job) to be a problem. Option C is acceptable only as a dev shortcut.
+
+**Decision:** _[pending]_
+
+---
+
 ## Decisions Summary
 
 | ID | Scope | Decision | Recommendation | Choice |
@@ -516,5 +547,6 @@ _Subprojects in scope:_
 | TD-12 | Backend | Processing failure and abandoned-upload policy | A — bounded retry + permanent-error short-circuit + reprocess + lifecycle cleanup | A |
 | TD-13 | Cross-layer | Upload input acceptance policy and content validation | B — declared allowlist + signature sniff at complete + ffprobe authority | B |
 | TD-14 | Backend | Test strategy for queue consumer, worker and FFmpeg | A — pyramid on real Compose infra + real ffmpeg + tiny committed fixtures | A |
+| TD-15 | Backend | Worker output write path (scratch disk + upload of playback/thumbnail) | A — per-container scratch volume + per-job dir + `lib-storage` `Upload` (64 MiB parts) | _[pending]_ |
 
-**Dependencies:** TD-06 and TD-12 depend on TD-01 · TD-04 depends on TD-02/TD-03 · TD-07's remote-input approach depends on TD-03/TD-04 · TD-10 depends on TD-03, TD-08 and TD-09 · TD-12 depends on TD-11 · TD-13 depends on TD-02, TD-07, TD-11 and TD-12 (it adds a scoped exception to TD-12's keep-original rule for content rejections) · TD-14 depends on TD-01, TD-03, TD-04, TD-06, TD-07 and TD-13.
+**Dependencies:** TD-06 and TD-12 depend on TD-01 · TD-04 depends on TD-02/TD-03 · TD-07's remote-input approach depends on TD-03/TD-04 · TD-10 depends on TD-03, TD-08 and TD-09 · TD-12 depends on TD-11 · TD-13 depends on TD-02, TD-07, TD-11 and TD-12 (it adds a scoped exception to TD-12's keep-original rule for content rejections) · TD-14 depends on TD-01, TD-03, TD-04, TD-06, TD-07 and TD-13 · TD-15 depends on TD-02, TD-03, TD-06, TD-07, TD-09 and TD-12.
