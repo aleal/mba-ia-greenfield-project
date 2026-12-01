@@ -1,12 +1,15 @@
 ---
 kind: phase
 name: phase-03-videos
-status: clean
-issue_count: 0
+status: dirty
+issue_count: 1
 sources_mtime:
-  docs/phases/phase-03-videos/context.md: "2026-12-01T17:52:57-03:00"
-  docs/decisions/technical-decisions-phase-03-videos.md: "2026-12-01T17:48:11-03:00"
+  docs/phases/phase-03-videos/context.md: "2026-12-01T20:11:36-03:00"
+  docs/decisions/technical-decisions-phase-03-videos.md: "2026-12-01T20:05:52-03:00"
 issues:
+  - id: IC-7
+    status: open
+    summary: "TD-13 extension allowlist: Recommendation has .m4v, PB-10 revision omits it"
   - id: IC-6
     status: resolved
     summary: "Concurrent complete loser re-reads draft before winner commits → 410, not 409"
@@ -172,7 +175,7 @@ advisories: []
 
 ### Inconsistencies
 
-_None._
+- **IC-7** — The TD-13 Recommendation fixes the declared-input contract as containers "MP4/M4V/MOV (ISO-BMFF) and WebM/MKV" with "extensions `.mp4 .m4v .mov .webm .mkv`" (five). The TD-13 PB-10 revision restates the extension allowlist as "extensões `.mp4`, `.mov`, `.webm`, `.mkv`" (four) and gives no reason for dropping `.m4v`. TD-02 (AMB-3 revision) validates `fileName` against "the TD-13 allowlist", so the initiate DTO can't be written until this is settled. A related gap: browsers and OSes usually label `.m4v` files `video/x-m4v`, which is not in the MIME allowlist (`video/mp4`, `video/quicktime`, `video/webm`, `video/x-matroska`). So even with `.m4v` kept, a browser-labelled `.m4v` upload would fail the `contentType` check at initiate. Explicit choice: (a) keep `.m4v` (five extensions) and decide whether to add `video/x-m4v` to the MIME allowlist; (b) confirm that `.m4v` is dropped (four extensions) and record the removal as an Append revision on TD-13, since the decided option B does not change.
 
 ### Ambiguities
 
@@ -198,11 +201,7 @@ _None._
 
 _None._ _(`## UI Inventory` absent — check not applicable.)_
 
-_Non-blocking note for `/plan-build` (iteration 14, not an issue):_ the IC-6 rationale says a concurrent complete whose winner was rejected (`INVALID_SIZE` / `INVALID_CONTENT`) is "covered by the re-read", which only holds if the winner applies the conditional `draft → failed` update **before** deleting the assembled object. If it deletes first, the loser can re-read `draft`, get no object from `HeadObject`, and answer 410 `UPLOAD_EXPIRED` instead of 409. That costs little: the client gets a misleading status for a file that would be rejected anyway. When drafting the complete-rejection SI, use this order: conditional update → delete object → 422. With the TD-03 revision, both the `HeadObject` and the delete use the `original_key` column.
-
-_Non-blocking note for `/plan-build` (iteration 15, not an issue):_ the TD-03 revision makes `original_key` NOT NULL and fills it with `videos/{videoUuid}/original` when the draft row is created. So the video UUID must exist **before** the insert. Generate it in the application (e.g. `crypto.randomUUID()`) instead of relying on a DB default, and reuse it across the TD-08 slug-collision retry loop. Check the rest of the revision against the other TDs: TD-02 (IC-6 `HeadObject` probe), TD-07 (worker input), TD-10 (delivery) and TD-15 (deterministic output keys, overwritten on retry) now read keys from the columns. `playback_key` / `thumbnail_key` are written in the same conditional `processing → ready` update that TD-15/AMB-14 guards by `processing_attempt`. So a ghost job cannot set them. No contradiction found.
-
-_Non-blocking notes for `/plan-build` (iteration 16, not issues):_ three revisions arrived after the plan was built: TD-02 (bucket CORS deferred), TD-05 (`storage-init` one-shot service) and TD-10 (`DELIVERY_URL_TTL_SECONDS`). All three are consistent with the other TDs and inherited conventions. `storage-init` matches TD-12 (prod bucket and lifecycle are infra-owned; the app never calls bucket-admin APIs) and TD-14 (tests still create their own test bucket from test setup, not app code). `DELIVERY_URL_TTL_SECONDS` follows the phase-01 Joi/`registerAs` convention. CORS deferral matches AMB-1 (UI deferred) and the TD-14/IC-1 helper (non-browser clients read `ETag` without CORS). Since `phase-03-videos.md` already exists, run `/plan-build 03` in append-mode to fold them in. Two implementation details: (1) the Joi rule for `DELIVERY_URL_TTL_SECONDS` should cap at `604800`, because SigV4 presigned URLs are limited to 7 days and `getSignedUrl` rejects larger `expiresIn`; (2) the `service_healthy` gate that `storage-init` waits on needs a MinIO healthcheck that works inside the pinned image (TD-05). Recent official MinIO images ship without `curl`, so use `mc ready local` and confirm it during the Compose smoke test TD-12 already asks for.
+_Non-blocking notes for `/plan-build` (iteration 17, not issues):_ the PB-1…PB-14 revisions (routes keyed by slug, camelCase `VideoResponse` shared by initiate/GET/complete/reprocess, `VIDEO_NOT_FOUND` on every video route, `declared_size_bytes` / `upload_id` columns, `ListParts MaxParts: 1` before signing, the `QUEUE_ENQUEUE_TIMEOUT_MS` + `enableOfflineQueue: false` producer, the `UNSUPPORTED_FORMAT` broadening, production Dockerfiles deferred, local bucket/scratch/image values) were checked against each other, against TD-11's closed state machine and code set, and against the inherited phase-01 Joi/`registerAs` and phase-02 TD-07 envelope conventions. No contradiction besides IC-7. Three implementation details: (1) the TTL keys are now capped unevenly. `UPLOAD_PART_URL_TTL_SECONDS` and `WORKER_INPUT_URL_TTL_SECONDS` have `max(604800)`, but `DELIVERY_URL_TTL_SECONDS` (TD-10) still has no cap, so give it the same SigV4 ceiling. (2) TD-13 PB-14 classifies "ffprobe non-zero after a successful `HeadObject`" as permanent. That means a MinIO blip in the few milliseconds between `HeadObject` and the probe's HTTP read would permanently fail a valid video, and only a user re-upload would fix it, since reprocess refuses `UNSUPPORTED_FORMAT`. The window is tiny and the rule is decided, so this is not an issue. If you want to close it within the decided rule, retry `HeadObject` after a failed probe and treat the failure as transient when it fails. (3) A ghost job (TD-01 PB-13) that passes the start guard before the compensation lands can still upload `playback.mp4` / thumbnail to the deterministic TD-03 keys after a later attempt has set `ready`. This is harmless: same input, same ffmpeg parameters, `lib-storage` `Upload` replaces the object atomically on `CompleteMultipartUpload` and aborts on error. Its final transition is discarded by the AMB-14 guard. Mention it in the worker SI so nobody "fixes" it with a lock.
 
 ## Resolved Issues
 
