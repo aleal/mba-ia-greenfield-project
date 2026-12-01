@@ -1,11 +1,11 @@
 ---
 kind: phase
 name: phase-03-videos
-status: dirty
+status: clean
 issue_count: 0
 sources_mtime:
-  docs/phases/phase-03-videos/context.md: "2026-12-01T20:11:36-03:00"
-  docs/decisions/technical-decisions-phase-03-videos.md: "2026-12-01T20:05:52-03:00"
+  docs/phases/phase-03-videos/context.md: "2026-12-01T20:17:50-03:00"
+  docs/decisions/technical-decisions-phase-03-videos.md: "2026-12-01T20:14:26-03:00"
 issues:
   - id: IC-7
     status: resolved
@@ -201,6 +201,8 @@ _None._
 ### UI Coverage Gaps
 
 _None._ _(`## UI Inventory` absent — check not applicable.)_
+
+_Iteration 18:_ the IC-7 revision of TD-13 (extension allowlist `.mp4 .mov .webm .mkv`, MIME set without `video/x-m4v`, ISO-BMFF still accepted by the signature check and ffprobe) matches PB-10 and the TD-13 Decision. It introduces no new contradiction, and the three notes below still apply.
 
 _Non-blocking notes for `/plan-build` (iteration 17, not issues):_ the PB-1…PB-14 revisions (routes keyed by slug, camelCase `VideoResponse` shared by initiate/GET/complete/reprocess, `VIDEO_NOT_FOUND` on every video route, `declared_size_bytes` / `upload_id` columns, `ListParts MaxParts: 1` before signing, the `QUEUE_ENQUEUE_TIMEOUT_MS` + `enableOfflineQueue: false` producer, the `UNSUPPORTED_FORMAT` broadening, production Dockerfiles deferred, local bucket/scratch/image values) were checked against each other, against TD-11's closed state machine and code set, and against the inherited phase-01 Joi/`registerAs` and phase-02 TD-07 envelope conventions. No contradiction besides IC-7. Three implementation details: (1) the TTL keys are now capped unevenly. `UPLOAD_PART_URL_TTL_SECONDS` and `WORKER_INPUT_URL_TTL_SECONDS` have `max(604800)`, but `DELIVERY_URL_TTL_SECONDS` (TD-10) still has no cap, so give it the same SigV4 ceiling. (2) TD-13 PB-14 classifies "ffprobe non-zero after a successful `HeadObject`" as permanent. That means a MinIO blip in the few milliseconds between `HeadObject` and the probe's HTTP read would permanently fail a valid video, and only a user re-upload would fix it, since reprocess refuses `UNSUPPORTED_FORMAT`. The window is tiny and the rule is decided, so this is not an issue. If you want to close it within the decided rule, retry `HeadObject` after a failed probe and treat the failure as transient when it fails. (3) A ghost job (TD-01 PB-13) that passes the start guard before the compensation lands can still upload `playback.mp4` / thumbnail to the deterministic TD-03 keys after a later attempt has set `ready`. This is harmless: same input, same ffmpeg parameters, `lib-storage` `Upload` replaces the object atomically on `CompleteMultipartUpload` and aborts on error. Its final transition is discarded by the AMB-14 guard. Mention it in the worker SI so nobody "fixes" it with a lock.
 
