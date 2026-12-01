@@ -2,14 +2,15 @@
 kind: phase
 name: phase-03-videos
 status: dirty
-issue_count: 1
+issue_count: 0
 sources_mtime:
   docs/phases/phase-03-videos/context.md: "2026-12-01T16:59:02-03:00"
   docs/decisions/technical-decisions-phase-03-videos.md: "2026-12-01T16:58:48-03:00"
 issues:
   - id: AMB-12
-    status: open
+    status: resolved
     summary: "Reprocess endpoint: no access/eligibility/concurrency contract beyond content failures"
+    resolved_by: phase-03-videos/TD-12
   - id: AMB-11
     status: resolved
     summary: "Upload-session endpoints: no error contract (non-draft, expired upload, bad parts)"
@@ -151,7 +152,7 @@ _None._
 
 ### Ambiguities
 
-- **AMB-12** — The reprocess endpoint (TD-12, gated by TD-11 transition (5)) has only one rule fixed: `failed` + `processing_error_code = PROCESSING_ERROR` → `failed → processing`; content failures (`INVALID_CONTENT`, `INVALID_SIZE`, `UNSUPPORTED_FORMAT`, `NO_VIDEO_STREAM`) → 409 `VIDEO_NOT_REPROCESSABLE`. Three things an implementer would have to ask about: (1) **access** — unlike streaming/download (TD-10/AMB-2), the status `GET` (TD-11/AMB-9) and the upload session (TD-02/AMB-10), no TD says reprocess is owner-only with 404 for another channel or a missing video; (2) **non-`failed` states** — the response for a video in `draft`, `processing` or `ready` is not fixed (reuse 409 `VIDEO_NOT_REPROCESSABLE`, or a distinct code); (3) **concurrency/idempotency** — two concurrent reprocess calls: is `failed → processing` a conditional update (as the complete is, per AMB-11) so the second gets 409, and how does re-enqueue interact with TD-01's `jobId` dedup (a reused per-video `jobId` from the failed run would block the new job). Also unstated: the success status code (e.g. 202). Explicit choice: (a) record a TD-12 revision fixing owner-only access with 404 (TD-10 matrix), 409 `VIDEO_NOT_REPROCESSABLE` for every non-eligible state, conditional update for `failed → processing`, a per-attempt `jobId` (or removal of the old job before re-enqueue), and 202 on success; (b) same as (a) but with a distinct domain code for non-`failed` states (e.g. `VIDEO_NOT_FAILED`); (c) other contract supplied by the user.
+_None._
 
 ### Missing Decisions
 
@@ -207,3 +208,4 @@ _None._ _(`## UI Inventory` absent — check not applicable.)_
 - **OQ-15** _(resolved_by phase-03-videos/TD-15)_ — TD-15 decided: A — dedicated per-container scratch volume (`WORKER_SCRATCH_DIR`) + per-job dir `{videoId}/` wiped at attempt start, in `finally` and on boot; `playback.mp4` and thumbnail uploaded via `@aws-sdk/lib-storage` `Upload` (64 MiB parts, `queueSize` 4). Libraries: `@aws-sdk/lib-storage`, `@aws-sdk/client-s3`; `library-refs.md` updated with `@aws-sdk/lib-storage`.
 - **AMB-10** _(resolved_by phase-03-videos/TD-02)_ — Option (b): owner-only list-parts endpoint, available only while the video is `draft`, backed by S3 `ListParts` on the stored `uploadId`, returning `partNumber`, `etag` and size per part — the client resumes even after closing the tab, re-uploading only missing parts with fresh presigned URLs. Complete takes the client-sent `parts[{ partNumber, etag }]` and the API calls `CompleteMultipartUpload` with that list. Recorded as a TD-02 revision.
 - **AMB-11** _(resolved_by phase-03-videos/TD-02)_ — Option (a), TD-11 state machine untouched: non-`draft` video on part-URLs / list-parts / complete → 409 `VIDEO_NOT_IN_UPLOAD`; complete does `draft → processing` via conditional update, so a concurrent second complete gets the same 409. Upload expired/aborted by the 2-day lifecycle (S3 `NoSuchUpload`) → 410 `UPLOAD_EXPIRED`, video stays `draft` (row cleanup is the AMB-6 deferred task). S3-rejected `parts[]` (`InvalidPart` / `InvalidPartOrder`) → 400 `INVALID_UPLOAD_PARTS`, video stays `draft`, client may retry. All use the phase-02-auth/TD-07 error envelope. Recorded as a TD-02 revision.
+- **AMB-12** _(resolved_by phase-03-videos/TD-12)_ — Option (a), as a TD-12 revision: reprocess is owner-only (other channel or missing → 404, TD-10 matrix). Any non-reprocessable state (`draft`, `processing`, `ready`, or `failed` with a content/size code) → 409 `VIDEO_NOT_REPROCESSABLE`. `failed → processing` is a conditional update (only while `failed` + `PROCESSING_ERROR`) that also clears `processing_error_code` and increments a persisted attempt counter, so a concurrent second call gets the same 409. Each reprocess enqueues a job with a fresh `jobId` `{videoId}-{n}` (`-` instead of `:`, which BullMQ forbids in custom ids), so the retained failed job does not dedup the new one. Success → 202 Accepted. Also closed the two non-blocking points as a TD-10 revision: presigned stream/download URLs valid for 1 h (env-configurable; expiry checked only at request start; client re-requests on 403), and download serves the normalized `playback.mp4` with `Content-Disposition: attachment; filename="{slug}.mp4"` (original not served this phase).

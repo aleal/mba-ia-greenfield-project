@@ -3,12 +3,12 @@ kind: phase
 name: phase-03-videos
 sources_mtime:
   docs/project-plan.md: "2026-12-01T15:51:02-03:00"
-  docs/decisions/technical-decisions-phase-03-videos.md: "2026-12-01T16:58:48-03:00"
+  docs/decisions/technical-decisions-phase-03-videos.md: "2026-12-01T17:01:20-03:00"
   docs/decisions/technical-decisions-openapi-docs-nestjs.md: "2026-12-01T15:52:26-03:00"
   docs/phases/phase-01-configuracao-base/context.md: "2026-12-01T15:52:26-03:00"
   docs/phases/phase-02-auth/context.md: "2026-12-01T15:52:26-03:00"
   docs/phases/phase-02-auth-frontend/context.md: "2026-12-01T15:52:26-03:00"
-  docs/phases/phase-03-videos/library-refs.md: "2026-12-01T16:59:02-03:00"
+  docs/phases/phase-03-videos/library-refs.md: "2026-12-01T17:03:26-03:00"
   .claude/skills/testing-guide-nestjs-project/SKILL.md: "2026-12-01T15:51:02-03:00"
 ---
 
@@ -58,11 +58,11 @@ sources_mtime:
 | phase-03-videos/TD-08 | phase | Cross-layer | Unique Public Video Identifier (URL Slug) | decided | A (random 11-char base64url slug, unique constraint, retry) | — |
 | phase-03-videos/TD-09 | phase | Cross-layer | Playback Format for Streaming | decided | B (single normalized MP4 H.264/AAC +faststart) | — |
 | phase-03-videos/TD-10 | phase | Cross-layer | Delivery Mechanism for Streaming and Download | decided | A (short-lived presigned GET URLs; download via Content-Disposition) | @aws-sdk/s3-request-presigner |
-|     └─ Last revision: 2026-12-01 — Fixa a matriz de acesso desta fase (AMB-2): somente o dono do canal (usuário… | | | | | | |
+|     └─ Last revision: 2026-12-01 — Fixa validade e arquivo das URLs de entrega (pontos não bloqueantes da validação… | | | | | | |
 | phase-03-videos/TD-11 | phase | Cross-layer | Video Status Model | decided | B (orthogonal processing_status) | — |
 |     └─ Last revision: 2026-12-01 — Define a superfície de leitura do status para o dono (AMB-9): a fase 03 entrega… | | | | | | |
 | phase-03-videos/TD-12 | phase | Backend | Processing Failure and Abandoned-Upload Policy | decided | A (3 attempts exp. backoff; reprocess endpoint; 2-day multipart abort) | bullmq, @aws-sdk/client-s3 |
-|     └─ Last revision: 2026-12-01 — Difere explicitamente a limpeza de rascunhos parados (AMB-6): nesta fase fica… | | | | | | |
+|     └─ Last revision: 2026-12-01 — Fixa o contrato do endpoint de reprocessamento (AMB-12): (1) **acesso**: somente… | | | | | | |
 | phase-03-videos/TD-13 | phase | Cross-layer | Upload Input Acceptance Policy and Content Validation | decided | B (declared allowlist + signature check at complete + ffprobe authority) | — |
 | phase-03-videos/TD-14 | phase | Backend | Test Strategy for Queue Consumer, Video Worker and FFmpeg P… | decided | A (pyramid on real Compose infra + real ffmpeg + tiny fixtures) | — |
 |     └─ Last revision: 2026-12-01 — Fixa como os testes dentro do container exercitam URLs pré-assinadas (IC-1): as… | | | | | | |
@@ -153,6 +153,7 @@ _Source files:_
 
 **Revisions:**
 - 2026-12-01 — Fixa a matriz de acesso desta fase (AMB-2): somente o dono do canal (usuário autenticado) obtém as URLs de streaming e de download, e só quando `processing_status = ready`. Vídeo de outro canal ou inexistente → 404 (não revela existência). Vídeo do dono que não está `ready` → 409 com código de domínio `VIDEO_NOT_READY` (envelope de phase-02-auth/TD-07). Acesso anônimo/público depende de publicação e visibilidade (fases 04 e 05) e fica fora desta fase. "Streaming funcionando" é comprovado por teste de API/E2E: requisição com header `Range` na URL pré-assinada retorna `206 Partial Content`. _Rationale:_ a fase 03 não tem conceito de publicação; liberar acesso anônimo agora vazaria rascunhos.
+- 2026-12-01 — Fixa validade e arquivo das URLs de entrega (pontos não bloqueantes da validação, iteração 9): (1) as URLs pré-assinadas de streaming e de download valem **1 hora** por padrão, configurável por variável de ambiente. O S3 valida a expiração só no início de cada requisição, então um download longo já iniciado não é interrompido. Se o player ou o cliente receber 403 por expiração (inclusive numa requisição `Range` de seek feita depois do prazo), ele pede uma nova URL à API. (2) O download entrega o `playback.mp4` normalizado com `ResponseContentDisposition: attachment; filename="{slug}.mp4"` (slug do TD-08, não o título). O arquivo original não é servido nesta fase. _Rationale:_ 1 h limita a janela de compartilhamento de uma URL vazada, e a regra "re-request on 403" já prevista na Recommendation cobre a reprodução longa. O slug é ASCII seguro para o header, e o `playback.mp4` é o único arquivo garantidamente reproduzível.
 
 ### phase-03-videos/TD-11
 
@@ -174,6 +175,7 @@ _Source files:_
 
 **Revisions:**
 - 2026-12-01 — Difere explicitamente a limpeza de rascunhos parados (AMB-6): nesta fase fica **apenas** a regra de lifecycle do bucket `AbortIncompleteMultipartUpload` após 2 dias. A linha `draft` e o slug de um upload abandonado permanecem no banco; o job de limpeza dessas linhas (o "stale-draft cleanup após 7 dias" sugerido na Recommendation) **não** faz parte da fase 03 e vai para o backlog como tarefa separada. _Rationale:_ o lifecycle já impede o vazamento de storage, que é o custo real; linhas `draft` órfãs são baratas e a política de limpeza (apagar × marcar `failed`, mecanismo, limiar) merece decisão própria.
+- 2026-12-01 — Fixa o contrato do endpoint de reprocessamento (AMB-12): (1) **acesso**: somente o dono do canal (usuário autenticado). Vídeo de outro canal ou inexistente → 404 (mesma matriz do TD-10). (2) **elegibilidade**: só `failed` com `processing_error_code = PROCESSING_ERROR` é reprocessável. Qualquer outro estado (`draft`, `processing`, `ready`, ou `failed` com `INVALID_CONTENT` / `INVALID_SIZE` / `UNSUPPORTED_FORMAT` / `NO_VIDEO_STREAM`) → 409 `VIDEO_NOT_REPROCESSABLE` (envelope de phase-02-auth/TD-07). (3) **concorrência**: a transição `failed → processing` é um update condicional (`WHERE processing_status = 'failed' AND processing_error_code = 'PROCESSING_ERROR'`). Se nenhuma linha for afetada, a resposta é o mesmo 409, então a segunda chamada concorrente recebe 409. O mesmo update limpa `processing_error_code` (fica `NULL`) e incrementa um contador de tentativas persistido no vídeo. (4) **job**: cada reprocessamento enfileira um job com `jobId` novo `{videoId}-{n}`, em que `n` é o contador incrementado no passo (3). O job antigo que falhou fica retido pela dedup do BullMQ e não bloqueia o novo. O separador é `-`, não `:`, porque o BullMQ proíbe `:` em `jobId` customizado (separador de chave Redis). (5) **sucesso** → `202 Accepted`. _Rationale:_ o mesmo padrão de update condicional do complete (AMB-11) dá idempotência sob concorrência sem lock explícito. O `jobId` por tentativa evita que o job antigo, retido por `removeOnFail`, transforme o re-enqueue num no-op silencioso.
 
 ### phase-03-videos/TD-13
 
