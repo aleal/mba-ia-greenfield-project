@@ -2,11 +2,14 @@
 kind: phase
 name: phase-03-videos
 status: dirty
-issue_count: 0
+issue_count: 1
 sources_mtime:
-  docs/phases/phase-03-videos/context.md: "2026-12-01T20:38:50-03:00"
-  docs/decisions/technical-decisions-phase-03-videos.md: "2026-12-01T20:32:49-03:00"
+  docs/phases/phase-03-videos/context.md: "2026-12-01T20:45:48-03:00"
+  docs/decisions/technical-decisions-phase-03-videos.md: "2026-12-01T20:41:49-03:00"
 issues:
+  - id: IC-10
+    status: open
+    summary: "Cover-art-only file passes TD-13 \"≥1 video stream\" but IC-9 finds no non-cover stream"
   - id: IC-8
     status: resolved
     summary: "P-3 keeps draft on storage error after uploadId consumed → IC-6 409 dead-end"
@@ -184,7 +187,7 @@ advisories: []
 
 ### Inconsistencies
 
-_None._
+- **IC-10** — The worker's ffprobe acceptance and stream selection disagree on files whose only video streams are cover art. TD-13 (Recommendation, ffprobe acceptance) says *"`format_name` ∈ {…} AND ≥1 video stream AND `duration > 0`"*, and TD-11 (AMB-7) defines `NO_VIDEO_STREAM` as *"sem stream de vídeo ou duração ≤ 0"*. Both count every video stream, including `attached_pic` ones. TD-07 (IC-9 revision) says the worker *"escolhe … o `index` absoluto do stream de vídeo (o primeiro com `disposition.attached_pic = 0`)"*. A realistic input breaks this: an `.m4a`/`.mp4` audio file with embedded album art, declared as `video/mp4`. It passes the initiate allowlist, the P-4 `ftyp` signature, `format_name` `mov,mp4,m4a,3gp,3g2,mj2`, "≥1 video stream" and `duration > 0`, but `idxVideo` is undefined. Nothing says whether that is the permanent `NO_VIDEO_STREAM` or an unhandled worker error. An unhandled error would be retried as transient, end up as `PROCESSING_ERROR`, and be reprocessable forever. Explicit choice: (a) Append revision to TD-13 and TD-11: count only streams with `disposition.attached_pic = 0`, so a file with only cover-art video streams → `NO_VIDEO_STREAM` (permanent, no retry). The TD-14 `audio-only.m4a` fixture, or a new cover-art variant, covers it. (b) Accept the cover art as the video stream (still-image "video"). This needs revisions to TD-07, TD-09 and TD-11 for the thumbnail/transcode path, and it contradicts the IC-9 rationale. (c) Something else via `/plan-resolve`.
 
 ### Ambiguities
 
@@ -209,6 +212,8 @@ _None._
 ### UI Coverage Gaps
 
 _None._ _(`## UI Inventory` absent — check not applicable.)_
+
+_Iteration 20:_ checked the IC-8 revision of TD-02 (resumable complete) and the IC-9 revisions of TD-07/TD-09 (index-based `-map`). IC-8 is coherent with TD-11's closed state machine, the TD-01 IC-4 enqueue compensation and P-3: two concurrent resumed completes still converge through the conditional update (the loser gets 409). In the rejection path, `DeleteObject` must run **before** the conditional `draft → failed`, otherwise P-3's "state unchanged" can't hold. Write it that way in the complete SI. Side effect, not an issue: if the delete succeeds and the DB update then fails, a retry finds `draft` with no object and gets 410 `UPLOAD_EXPIRED`. That's acceptable, since the content was invalid anyway. IC-9 removes the `0:v:0` cover-art mismatch but leaves the "no non-cover video stream" case undefined (IC-10). Small detail for the DTO SI: on the resume path the `parts[]` body is ignored, but it is still validated, so a retrying client must resend it.
 
 _Iteration 19:_ the P-1 to P-8 revisions were checked against each other, TD-11's closed state machine and code set, and the inherited conventions. P-1 (`redis:7.4-alpine`, AOF, named volume), P-2 (`@Throttle` 120/60 s on `VideosController`, global 10/60 s guard from phase-02-auth/TD-08 unchanged), P-4 (EBML at offset 0 / `ftyp` or legacy QuickTime box type at offset 4), P-6 (literal `format_name`), P-7 (`ON DELETE NO ACTION`; `duration_seconds decimal(10,3)`) and P-8 (fields omitted outside their state, nullable `audioCodec`/`bitRate` in `ready`) introduce no contradiction. The two problems are P-3 (IC-8) and P-5 (IC-9). Two notes, neither of them an issue: (4) the label "P-7" is used twice, once for the TD-02 FK action and once for the TD-11 `duration_seconds` type. The audit trail stays unambiguous because the TD differs, but cite them as "TD-02 P-7" / "TD-11 P-7" in plan-build. (5) With the P-4 signature rule, the TD-14 fixture `image.jpg` (JPEG `FF D8 FF`) is now rejected at complete with `INVALID_CONTENT` and never reaches ffprobe. To keep the "probes as video" trap covered, test it at the worker/ffprobe layer (integration) and not in the full-pipeline E2E. The three notes below still apply.
 
