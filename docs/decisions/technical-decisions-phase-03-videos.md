@@ -391,6 +391,68 @@ _Subprojects in scope:_
 
 ---
 
+## TD-13: Upload Input Acceptance Policy and Content Validation
+
+**Scope:** Cross-layer
+
+**Capability:** Transversal — covers: "Upload de vídeos com suporte a arquivos de até 10GB sem impacto na performance", "Processamento automático do vídeo após upload (extração de duração e metadados)"
+
+**Context:** With direct-to-storage multipart (TD-02 A), **the API never sees the bytes until the upload is complete**. S3 cannot read the parts of an unfinished multipart upload, and presigned `UploadPart` URLs cannot constrain content. So a client that lies about the type (a 10GB PDF declared as `video/mp4`) cannot be stopped before its bytes land in storage. The question is how many gates there are, where they sit, and what happens to rejected bytes. Three facts shape the options: (1) the declared type and extension at initiate only catch honest mistakes; (2) **ffprobe is the only real authority**, but it accepts more than "video": a JPEG or GIF probes as a valid `image2`/`gif` input *with a video stream*, so "has a video stream" alone is not enough; (3) the accepted set is a contract read by the initiate DTO, the worker's probe check and the future frontend (`<input accept>`, error messages), hence Cross-layer. Depends on TD-02 (initiate/complete endpoints), TD-07 (probe step), TD-11 (states) and TD-12 (failure policy).
+
+**Options:**
+
+### Option A: Declared allowlist at initiate + ffprobe as the only content gate (in the worker)
+- `POST /videos/uploads` rejects (422, no bytes transferred) when the declared MIME/extension is outside the allowlist or `size` is outside `1..10 GiB`. Complete enqueues the job unconditionally. The worker's first step is ffprobe: it requires `format_name` in the container allowlist, ≥1 `codec_type=video` stream and `duration > 0`; anything else is a permanent error → `failed` (`processing_error = unsupported_format`) and the object is deleted.
+- **Pros:** One content authority (ffprobe), no byte-sniffing code in the API. A PDF fails in milliseconds (ffprobe reads a few KB over the presigned URL, TD-07).
+- **Cons:** The client only learns of the rejection asynchronously (polling to `failed`), and a garbage upload still costs a job and a worker slot. Rejection ≠ "keep original for reprocess" (TD-12 A), so the delete-on-invalid-content rule must be explicit.
+
+### Option B: A + magic-byte sniff at complete (synchronous rejection before enqueue)
+- Same as A, plus `POST /videos/:id/upload/complete` reads the first ~4 KB of the object (ranged `GetObject`, `bytes=0-4095`) and checks the container signature: ISO-BMFF `ftyp` box at offset 4 (MP4/MOV/M4V) or EBML header `1A 45 DF A3` (WebM/MKV). On mismatch: 422 `UNSUPPORTED_MEDIA`, the object is deleted, the row goes to `failed`, **no job is enqueued**. ffprobe in the worker stays the authority for everything the signature cannot tell (audio-only MP4, corrupt streams, zero duration).
+- **Pros:** The "10GB PDF" gets a synchronous error at complete and never reaches the queue. Cheap: one 4 KB range read per upload, a ~10-line signature check for two container families, no new dependency. Defense in depth without duplicating ffprobe's job.
+- **Cons:** Two places know about container families (the API signature check and the worker's `format_name` allowlist), which must be kept consistent (one shared constants module mitigates it). Still cannot avoid the upload bandwidth of a lying client (no option can, with direct-to-storage).
+
+### Option C: Accept any file; validate only in the worker via ffprobe (no declared allowlist)
+- The initiate endpoint only checks size. Whatever FFmpeg can read is processed and normalized (TD-09 transcodes anything).
+- **Pros:** Maximum leniency (AVI, FLV, MPEG-TS, WMV uploads "just work"). The least code.
+- **Cons:** No early rejection even for honest mistakes, so users upload 10GB before learning it was wrong. Images and GIFs pass ffprobe as video. Transcoding exotic legacy formats is the most expensive and the least predictable path. The frontend has no `accept` list to show.
+
+**Recommendation:** **Option B (declared allowlist + signature sniff at complete + ffprobe authority)** — every gate is placed at the earliest point where its information exists: honest mistakes stop at initiate with zero bytes moved, lying clients stop synchronously at complete before consuming a queue slot, and ffprobe catches whatever a signature cannot (audio-only, corrupt, zero-length). Contract values: **containers** MP4/M4V/MOV (ISO-BMFF) and WebM/MKV (Matroska); **declared MIME** `video/mp4`, `video/quicktime`, `video/webm`, `video/x-matroska` with extensions `.mp4 .m4v .mov .webm .mkv`; **size** `1 ≤ size ≤ 10 GiB` (10,737,418,240 bytes) declared at initiate and re-checked with `HeadObject` at complete (already in TD-02); **ffprobe acceptance** = `format_name` ∈ {`mov,mp4,m4a,3gp,3g2,mj2`, `matroska,webm`} AND ≥1 video stream AND `duration > 0`. Codecs are **not** restricted here, because TD-09 normalizes any decodable codec. Content rejections (at complete or in the worker) are permanent: delete the object, `processing_status = failed` with a user-safe error code, no retry and no reprocess, which is a scoped exception to TD-12's "keep the original" rule (reprocessing cannot fix a non-video). Option A is a legitimate simplification if you accept async-only rejection.
+
+**Decision:** _[pending]_
+
+---
+
+## TD-14: Test Strategy for the Queue Consumer, Video Worker and FFmpeg Pipeline
+
+**Scope:** Backend
+
+**Capability:** Transversal — covers: "Serviço de processamento em segundo plano (filas)", "Serviço de armazenamento de arquivos (vídeos e thumbnails)", "Processamento automático do vídeo após upload (extração de duração e metadados)", "Geração automática de thumbnail a partir de um frame do vídeo"
+
+**Context:** This phase adds the project's first queue consumer, its first external binary (ffprobe/ffmpeg) and its first object storage. `testing-guide-nestjs-project` covers none of them concretely: `artifacts/future-types.md` sketches a processor test only, and `references/external-systems.md` prescribes **a local-filesystem storage adapter** for tests, which **cannot exercise anything TD-02/TD-04/TD-10 depend on** (multipart, `ListParts`, presigned URLs, range reads, `Content-Disposition` override). Two practical constraints: (1) the suites run **inside the compose network** (the existing helpers default to `DB_HOST=db`), and the current `Dockerfile.dev` has no ffmpeg; (2) the full suite must stay fast and deterministic, because the Definition of Done requires it to pass on every task. Undecided: which layers hit real infra, how the test runner gets ffmpeg, how fixtures are produced, and how queue/storage state is isolated between tests. Depends on TD-01 (broker), TD-03/TD-04 (storage), TD-06 (worker topology), TD-07 (ffmpeg invocation) and TD-13 (rejection cases to cover).
+
+**Options:**
+
+### Option A: Pyramid with real Compose infra and real ffmpeg on tiny committed fixtures
+- **Unit** (no I/O): ffprobe-JSON → metadata mapper, TD-13 acceptance rules, TD-12 error classifier, status transitions, fed with **captured real ffprobe JSON** outputs. **Integration** against the real compose services (Postgres, Redis, MinIO) and the real ffmpeg binary: storage adapter (multipart + presign + range GET), probe/thumbnail/remux/transcode on fixtures, and the processor's `process(job)` called directly (deterministic, no worker polling loop). **E2E** (supertest): initiate → PUT one part to the presigned URL → complete → assert job enqueued with `jobId = videoId`; plus one full-pipeline test that starts a real `Worker` in-process and awaits `job.waitUntilFinished(queueEvents)` with a timeout.
+- **Pros:** Exercises exactly where the bugs live (ffmpeg arguments, the `format_name` allowlist, SigV4 host signing, CORS-free server paths, dedup by `jobId`). Same "real Docker services" philosophy already used for Postgres and Mailpit. With 1–2 s low-resolution fixtures, each ffmpeg call is tens to hundreds of ms.
+- **Cons:** The test runner needs ffmpeg (an image change) and two more services up to run the suite. Integration tests must isolate shared Redis/MinIO state.
+
+### Option B: Mock all external boundaries (mocked `execFile`, in-memory storage fake, mocked queue)
+- Unit tests with canned stdout from `execFile`, a `Map`-backed storage fake and a mocked `Queue.add`; no new services needed by the suite.
+- **Pros:** The fastest and most hermetic suite, with no image change.
+- **Cons:** Proves nothing about the real contracts: wrong ffmpeg flags, a JPEG passing as video, a presigned URL signed for the wrong host or a broken multipart completion all pass green. Contradicts the project testing guide ("mocking configured libs hides configuration bugs", Postgres and SMTP tested for real).
+
+### Option C: Testcontainers per suite (Redis, MinIO, an ffmpeg image) instead of the compose services
+- Each integration suite starts its own disposable containers through the Docker API.
+- **Pros:** Perfect isolation per suite, no shared state to clean up.
+- **Cons:** The tests already run *inside* a compose container, so this needs Docker-socket access (Docker-in-Docker style), which is a security and setup burden. Container startup adds seconds per suite. Diverges from the existing pattern (shared compose `db`/`mailpit`) for no gain the cleanup techniques below cannot provide.
+
+**Recommendation:** **Option A (pyramid on real Compose infra + real ffmpeg + tiny committed fixtures)** — it is the only option that tests the contracts this phase actually introduces, and it extends the testing philosophy the project already follows for Postgres and Mailpit. Concrete policy: **(1) ffmpeg in the dev/test image** — add the distro `ffmpeg` package to `Dockerfile.dev` (dev-only; the production API image stays ffmpeg-free per TD-06), so a single `npm test` / `npm run test:e2e` runs the whole suite in one container. **(2) Fixtures** — committed under `nestjs-project/test/fixtures/video/`, generated once by a committed script using ffmpeg's synthetic sources (`testsrc2` + `sine`, 2 s, 320×180) so they are reproducible and license-free, total < 1 MB: `h264-aac.mp4` (non-faststart, remux path), `vp9-opus.webm` (transcode path), `audio-only.m4a` (passes the signature sniff, fails ffprobe), `image.jpg` (the "probes as video" trap), `not-video.pdf` (fails the signature sniff), `truncated.mp4` (corrupt). Committed instead of generated at test time, so outputs do not drift with the ffmpeg version and the suite does not pay the generation cost. Assertions use tolerant checks (duration ±0.1 s, width/height exact, thumbnail is a decodable JPEG) instead of byte hashes. **(3) Isolation** — a test-only bucket (e.g. `S3_BUCKET=streamtube-media-test`) created in setup and keys removed per suite; a unique BullMQ `prefix` per test run plus `queue.obliterate({ force: true })` in `beforeEach`; Postgres keeps `cleanAllTables`. **(4) No 10GB test** — "≤ 10 GiB" is covered by DTO/`HeadObject` boundary tests and a single-part upload (S3 allows the last/only part to be below 5 MiB). The full-pipeline E2E is limited to one happy path and one TD-13 rejection, to keep wall-clock low. **Follow-up (separate task, not part of this TD):** update `testing-guide-nestjs-project` (`references/external-systems.md` Object Storage → MinIO; `artifacts/future-types.md` → this recipe) once TD-14 is decided.
+
+**Decision:** _[pending]_
+
+---
+
 ## Decisions Summary
 
 | ID | Scope | Decision | Recommendation | Choice |
@@ -407,5 +469,7 @@ _Subprojects in scope:_
 | TD-10 | Cross-layer | Delivery for streaming and download | A — presigned GET + `Content-Disposition` override | _[pending]_ |
 | TD-11 | Cross-layer | Video status model | B — orthogonal `processing_status` (publication in phase 04) | _[pending]_ |
 | TD-12 | Backend | Processing failure and abandoned-upload policy | A — bounded retry + permanent-error short-circuit + reprocess + lifecycle cleanup | _[pending]_ |
+| TD-13 | Cross-layer | Upload input acceptance policy and content validation | B — declared allowlist + signature sniff at complete + ffprobe authority | _[pending]_ |
+| TD-14 | Backend | Test strategy for queue consumer, worker and FFmpeg | A — pyramid on real Compose infra + real ffmpeg + tiny committed fixtures | _[pending]_ |
 
-**Dependencies:** TD-06 and TD-12 depend on TD-01 · TD-04 depends on TD-02/TD-03 · TD-07's remote-input approach depends on TD-03/TD-04 · TD-10 depends on TD-03, TD-08 and TD-09 · TD-12 depends on TD-11.
+**Dependencies:** TD-06 and TD-12 depend on TD-01 · TD-04 depends on TD-02/TD-03 · TD-07's remote-input approach depends on TD-03/TD-04 · TD-10 depends on TD-03, TD-08 and TD-09 · TD-12 depends on TD-11 · TD-13 depends on TD-02, TD-07, TD-11 and TD-12 (it adds a scoped exception to TD-12's keep-original rule for content rejections) · TD-14 depends on TD-01, TD-03, TD-04, TD-06, TD-07 and TD-13.
