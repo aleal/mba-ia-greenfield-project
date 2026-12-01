@@ -2,11 +2,17 @@
 kind: phase
 name: phase-03-videos
 status: dirty
-issue_count: 0
+issue_count: 2
 sources_mtime:
-  docs/phases/phase-03-videos/context.md: "2026-12-01T17:10:39-03:00"
-  docs/decisions/technical-decisions-phase-03-videos.md: "2026-12-01T17:10:20-03:00"
+  docs/phases/phase-03-videos/context.md: "2026-12-01T17:16:49-03:00"
+  docs/decisions/technical-decisions-phase-03-videos.md: "2026-12-01T17:14:10-03:00"
 issues:
+  - id: IC-6
+    status: open
+    summary: "Concurrent complete loser re-reads draft before winner commits → 410, not 409"
+  - id: AMB-15
+    status: open
+    summary: "Scratch dir identity when two jobs of the same video run at once (ghost/stall)"
   - id: IC-5
     status: resolved
     summary: "Concurrent/repeated complete hits NoSuchUpload → 410 instead of the promised 409"
@@ -164,11 +170,11 @@ advisories: []
 
 ### Inconsistencies
 
-_None._
+- **IC-6** — TD-02's IC-5 revision claims to "restaurar a garantia da revisão AMB-11 (o segundo complete recebe 409)", but the fixed complete order it keeps unchanged (`CompleteMultipartUpload` → `HeadObject` → assinatura → update condicional → `add`) leaves a window it does not close: while the **winner** is still between its `CompleteMultipartUpload` and its conditional `draft → processing` (running `HeadObject` and the 4 KB signature read), a concurrent **loser** gets `NoSuchUpload`, re-reads the video, still sees `draft`, and answers **410 `UPLOAD_EXPIRED`** — telling the client to start a new upload while the winner moves the same video to `processing`. A double-click or a fast client retry lands exactly in this window, so the "second complete gets 409" guarantee and the "only an expired upload gets 410" meaning of TD-02 AMB-11 item (2) contradict the ordering. Explicit choice: (a) on `NoSuchUpload` with the video still in `draft`, also `HeadObject` the TD-03 target key — object present means a concurrent complete consumed the `uploadId` → 409 `VIDEO_NOT_IN_UPLOAD`; object absent → 410 (an expired/aborted upload never assembles an object; a winner rejected with `INVALID_SIZE`/`INVALID_CONTENT` already left the video in `failed`, so the re-read covers it); (b) serialize completes per video before touching S3 (e.g. `SELECT … FOR UPDATE` on the video row held across the S3 call, or a short claim column), so the loser waits and then sees a non-`draft` state; (c) accept the window as a documented residual risk and state in the TD-02 contract that a client receiving 410 must `GET` the video (TD-11 AMB-9) before re-initiating. Record as a TD-02 revision.
 
 ### Ambiguities
 
-_None._
+- **AMB-15** — TD-15 decides a "per-job dir wiped" under `WORKER_SCRATCH_DIR`, and the TD-15 AMB-14 revision guards the job only **at start** ("antes de limpar o diretório de scratch") and **at the final conditional transition**; context.md never says what the per-job dir is keyed by (the OQ-15 resolution record names it `{videoId}/`). Two jobs of the **same video** can still run at the same time: (1) a "fantasma" job picked up **before** the IC-4/AMB-13 compensation runs passes the start guard (`processing`, `processing_attempt = n`), keeps transcoding after the compensation moves the video to `failed`, and the user's reprocess then starts job `n + 1`; (2) BullMQ stalled-job recovery re-delivers a long transcode (same `jobId`, same `n`) while the first holder is still running. If the dir is `{videoId}/`, job `n + 1` wipes and overwrites job `n`'s in-flight files (two ffmpeg processes writing the same `playback.mp4`), and the surviving job can upload a corrupted output and then legitimately set `ready`. Explicit choice: (a) key the per-job dir by `jobId` (`{videoId}-{n}/`) and wipe only that dir at start/`finally` (boot still wipes the whole scratch volume) — covers case (1); case (2) is covered by setting the BullMQ worker `lockDuration`/lock renewal above the longest expected step and documenting it; (b) also key it by a per-execution token (e.g. `{jobId}-{token}`) so even a stalled re-delivery of the same job never shares a dir; (c) keep `{videoId}/` and accept the race as a documented residual risk. Record as a TD-15 revision.
 
 ### Missing Decisions
 
