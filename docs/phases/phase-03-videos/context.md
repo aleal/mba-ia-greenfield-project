@@ -3,12 +3,12 @@ kind: phase
 name: phase-03-videos
 sources_mtime:
   docs/project-plan.md: "2026-12-01T15:51:02-03:00"
-  docs/decisions/technical-decisions-phase-03-videos.md: "2026-12-01T16:47:02-03:00"
+  docs/decisions/technical-decisions-phase-03-videos.md: "2026-12-01T16:52:33-03:00"
   docs/decisions/technical-decisions-openapi-docs-nestjs.md: "2026-12-01T15:52:26-03:00"
   docs/phases/phase-01-configuracao-base/context.md: "2026-12-01T15:52:26-03:00"
   docs/phases/phase-02-auth/context.md: "2026-12-01T15:52:26-03:00"
   docs/phases/phase-02-auth-frontend/context.md: "2026-12-01T15:52:26-03:00"
-  docs/phases/phase-03-videos/library-refs.md: "2026-12-01T16:43:47-03:00"
+  docs/phases/phase-03-videos/library-refs.md: "2026-12-01T16:54:34-03:00"
   .claude/skills/testing-guide-nestjs-project/SKILL.md: "2026-12-01T15:51:02-03:00"
 ---
 
@@ -66,7 +66,7 @@ sources_mtime:
 | phase-03-videos/TD-13 | phase | Cross-layer | Upload Input Acceptance Policy and Content Validation | decided | B (declared allowlist + signature check at complete + ffprobe authority) | — |
 | phase-03-videos/TD-14 | phase | Backend | Test Strategy for Queue Consumer, Video Worker and FFmpeg P… | decided | A (pyramid on real Compose infra + real ffmpeg + tiny fixtures) | — |
 |     └─ Last revision: 2026-12-01 — Fixa como os testes dentro do container exercitam URLs pré-assinadas (IC-1): as… | | | | | | |
-| phase-03-videos/TD-15 | phase | Backend | Worker Output Write Path (Scratch Disk and Upload of playba… | pending | — | — |
+| phase-03-videos/TD-15 | phase | Backend | Worker Output Write Path (Scratch Disk and Upload of playba… | decided | A (per-container scratch volume WORKER_SCRATCH_DIR, per-job dir wiped; outputs via lib-storage Upload, 64 MiB parts) | @aws-sdk/lib-storage, @aws-sdk/client-s3 |
 
 _Source files:_
 
@@ -185,6 +185,11 @@ _Source files:_
 
 **Revisions:**
 - 2026-12-01 — Fixa como os testes dentro do container exercitam URLs pré-assinadas (IC-1): as URLs continuam assinadas para `S3_PUBLIC_ENDPOINT` (TD-04 inalterado — o split interno/público não é colapsado no ambiente de teste). Nos testes de integração/e2e, um helper de teste envia a requisição pré-assinada para o endpoint interno (`S3_ENDPOINT`, nome do serviço no Compose, ex.: `http://minio:9000`) **preservando o header `Host` original** da URL assinada — o mesmo que um proxy reverso faria. Como a assinatura SigV4 cobre o header `Host` e não o endereço de rede, o MinIO valida a assinatura normalmente. Esse helper é usado pelas provas e2e do upload direto ao MinIO (revisão AMB-5 de TD-02) e do `Range` → `206 Partial Content` (revisão AMB-2 de TD-10). Sem `/etc/hosts`, sem alias de rede e sem igualar os dois endpoints. _Rationale:_ mantém o split de TD-04 exercitado de verdade nos testes, em vez de cobri-lo só por teste unitário.
+
+### phase-03-videos/TD-15
+
+**Recommendation:** it is the only option that gives the 10 GiB output a known, visible home and cleans it up even when the process is killed, while reusing the part size of TD-02 and leaving the multipart mechanics to the official library instead of rewriting them. Write order inside the job: generate thumbnail and `playback.mp4` in the scratch dir → upload both to the TD-03 keys (deterministic keys, overwritten on retry) with `ContentType` `image/jpeg` / `video/mp4` so TD-10's presigned GET serves the right type → only then the conditional status transition to `ready` (TD-11/TD-12). Check that TD-12's lifecycle rule covers the `videos/` prefix, so it also catches an output upload cut off mid-way. Option B is worth it only if profiling shows `Upload`'s buffering (≈ 256 MiB per job) to be a problem. Option C is acceptable only as a dev shortcut.
+**Libraries:** @aws-sdk/lib-storage, @aws-sdk/client-s3
 
 ## Inherited Decisions Detail
 

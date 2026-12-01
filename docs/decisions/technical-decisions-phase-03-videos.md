@@ -525,7 +525,9 @@ _Subprojects in scope:_
 
 **Recommendation:** **Option A (dedicated per-container scratch volume + per-job dir + `lib-storage` `Upload`, 64 MiB parts)** — it is the only option that gives the 10 GiB output a known, visible home and cleans it up even when the process is killed, while reusing the part size of TD-02 and leaving the multipart mechanics to the official library instead of rewriting them. Write order inside the job: generate thumbnail and `playback.mp4` in the scratch dir → upload both to the TD-03 keys (deterministic keys, overwritten on retry) with `ContentType` `image/jpeg` / `video/mp4` so TD-10's presigned GET serves the right type → only then the conditional status transition to `ready` (TD-11/TD-12). Check that TD-12's lifecycle rule covers the `videos/` prefix, so it also catches an output upload cut off mid-way. Option B is worth it only if profiling shows `Upload`'s buffering (≈ 256 MiB per job) to be a problem. Option C is acceptable only as a dev shortcut.
 
-**Decision:** _[pending]_
+**Decision:** A (dedicated per-container scratch volume `WORKER_SCRATCH_DIR` + per-job dir `{videoId}/` wiped at attempt start, in `finally` and on boot; both outputs uploaded via `@aws-sdk/lib-storage` `Upload` with 64 MiB parts)
+
+**Libraries:** @aws-sdk/lib-storage, @aws-sdk/client-s3
 
 ---
 
@@ -547,6 +549,6 @@ _Subprojects in scope:_
 | TD-12 | Backend | Processing failure and abandoned-upload policy | A — bounded retry + permanent-error short-circuit + reprocess + lifecycle cleanup | A |
 | TD-13 | Cross-layer | Upload input acceptance policy and content validation | B — declared allowlist + signature sniff at complete + ffprobe authority | B |
 | TD-14 | Backend | Test strategy for queue consumer, worker and FFmpeg | A — pyramid on real Compose infra + real ffmpeg + tiny committed fixtures | A |
-| TD-15 | Backend | Worker output write path (scratch disk + upload of playback/thumbnail) | A — per-container scratch volume + per-job dir + `lib-storage` `Upload` (64 MiB parts) | _[pending]_ |
+| TD-15 | Backend | Worker output write path (scratch disk + upload of playback/thumbnail) | A — per-container scratch volume + per-job dir + `lib-storage` `Upload` (64 MiB parts) | A |
 
 **Dependencies:** TD-06 and TD-12 depend on TD-01 · TD-04 depends on TD-02/TD-03 · TD-07's remote-input approach depends on TD-03/TD-04 · TD-10 depends on TD-03, TD-08 and TD-09 · TD-12 depends on TD-11 · TD-13 depends on TD-02, TD-07, TD-11 and TD-12 (it adds a scoped exception to TD-12's keep-original rule for content rejections) · TD-14 depends on TD-01, TD-03, TD-04, TD-06, TD-07 and TD-13 · TD-15 depends on TD-02, TD-03, TD-06, TD-07, TD-09 and TD-12.

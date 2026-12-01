@@ -2,14 +2,15 @@
 kind: phase
 name: phase-03-videos
 status: dirty
-issue_count: 1
+issue_count: 0
 sources_mtime:
   docs/phases/phase-03-videos/context.md: "2026-12-01T16:51:26-03:00"
   docs/decisions/technical-decisions-phase-03-videos.md: "2026-12-01T16:47:02-03:00"
 issues:
   - id: OQ-15
-    status: open
+    status: resolved
     summary: "TD-15 pending — Worker Output Write Path (Scratch Disk and Upload of playback)"
+    resolved_by: phase-03-videos/TD-15
   - id: MD-3
     status: resolved
     summary: "Worker write path for playback.mp4 (up to ~10 GiB > PutObject 5 GiB): no TD"
@@ -155,7 +156,7 @@ _None._
 
 ### Unresolved Open Questions
 
-- **OQ-15** — TD-15 pending — Worker Output Write Path (Scratch Disk and Upload of `playback.mp4`). Resolution: fill the **Decision:** field of TD-15 in `docs/decisions/technical-decisions-phase-03-videos.md`, then re-run `/plan-validate phase-03-videos`.
+_None._
 
 ### UI Coverage Gaps
 
@@ -192,3 +193,4 @@ _None._ _(`## UI Inventory` absent — check not applicable.)_
 - **AMB-8** _(resolved_by phase-03-videos/TD-04)_ — Option (a): two presigners. One configured with `S3_PUBLIC_ENDPOINT`, used only for client-facing URLs (upload parts, streaming, download); one configured with `S3_ENDPOINT` (Compose service name), used by the worker so ffprobe/ffmpeg read the video through an internal presigned URL (range seeking kept, no `pipe:0`). Recorded as revisions of TD-04 and TD-07.
 - **AMB-9** _(resolved_by phase-03-videos/TD-11)_ — Option (a): minimal owner-only `GET` of the video by its unique identifier (TD-08 slug), returning `id`, `slug`, `title`, `processingStatus`, `processingErrorCode` (when `failed`), the extracted metadata (TD-11/AMB-4, when `ready`) and created/updated timestamps. Non-owner or missing → 404. No listing in this phase; phase 04 extends the resource. Recorded as a TD-11 revision.
 - **MD-3** _(resolved_by phase-03-videos/TD-15)_ — Worker write path for `playback.mp4` (up to ~10 GiB, above the 5 GiB `PutObject` cap) had no TD. Closed by `/research` adding TD-15 (Worker Output Write Path — scratch disk and upload of `playback.mp4`, Backend); its pending decision is tracked as OQ-15.
+- **OQ-15** _(resolved_by phase-03-videos/TD-15)_ — TD-15 decided: A — dedicated per-container scratch volume (`WORKER_SCRATCH_DIR`) + per-job dir `{videoId}/` wiped at attempt start, in `finally` and on boot; `playback.mp4` and thumbnail uploaded via `@aws-sdk/lib-storage` `Upload` (64 MiB parts, `queueSize` 4). Libraries: `@aws-sdk/lib-storage`, `@aws-sdk/client-s3`; `library-refs.md` updated with `@aws-sdk/lib-storage`.
