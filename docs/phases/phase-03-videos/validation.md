@@ -2,11 +2,14 @@
 kind: phase
 name: phase-03-videos
 status: dirty
-issue_count: 0
+issue_count: 1
 sources_mtime:
-  docs/phases/phase-03-videos/context.md: "2026-12-01T16:51:26-03:00"
-  docs/decisions/technical-decisions-phase-03-videos.md: "2026-12-01T16:47:02-03:00"
+  docs/phases/phase-03-videos/context.md: "2026-12-01T16:54:34-03:00"
+  docs/decisions/technical-decisions-phase-03-videos.md: "2026-12-01T16:52:33-03:00"
 issues:
+  - id: AMB-10
+    status: open
+    summary: "TD-02 resume contract undefined: who tracks uploaded parts/ETags for complete"
   - id: OQ-15
     status: resolved
     summary: "TD-15 pending — Worker Output Write Path (Scratch Disk and Upload of playback)"
@@ -140,7 +143,7 @@ _None._
 
 ### Ambiguities
 
-_None._
+- **AMB-10** — TD-02 is titled "Upload Protocol for up to 10GB **with Resume**" and its Recommendation states "S3 multipart gives resume natively … per-part presigned URLs are issued in batches … re-requestable on resume", but no TD or revision fixes the **resume contract** that the Cross-layer API must expose. Two coupled points stay open: (1) **who tracks completed parts** — after an interrupted upload (tab closed, network drop), does the client hold the per-part `ETag`s itself, or does the API expose a "list uploaded parts" operation backed by S3 `ListParts` on the stored `uploadId`? (2) **complete payload** — does the client send `parts: [{ partNumber, etag }]` to the complete endpoint, or does the API assemble the list server-side through `ListParts` before `CompleteMultipartUpload`? The endpoint set and DTOs of the upload flow (initiate / part URLs / complete, plus any list-parts endpoint) can't be specified as SIs without this, and the deferred frontend uploader (see `## Non-UI / Deferred Capabilities`) will consume whichever shape is fixed here. Explicit choice: (a) the client tracks the ETags and sends `parts[]` on complete, and a resumed session that lost its local state restarts the upload; (b) the API exposes a list-parts endpoint (S3 `ListParts` on the stored `uploadId`) so any client can resume, and complete takes the client-sent `parts[]`; (c) the API exposes list-parts **and** builds the part list server-side on complete (the client sends no ETags). Record the choice as a revision of phase-03-videos/TD-02 via `/plan-resolve phase-03-videos`.
 
 ### Missing Decisions
 
