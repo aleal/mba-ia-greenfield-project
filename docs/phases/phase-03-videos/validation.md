@@ -2,14 +2,15 @@
 kind: phase
 name: phase-03-videos
 status: dirty
-issue_count: 1
+issue_count: 0
 sources_mtime:
   docs/phases/phase-03-videos/context.md: "2026-12-01T16:54:34-03:00"
   docs/decisions/technical-decisions-phase-03-videos.md: "2026-12-01T16:52:33-03:00"
 issues:
   - id: AMB-10
-    status: open
+    status: resolved
     summary: "TD-02 resume contract undefined: who tracks uploaded parts/ETags for complete"
+    resolved_by: phase-03-videos/TD-02
   - id: OQ-15
     status: resolved
     summary: "TD-15 pending — Worker Output Write Path (Scratch Disk and Upload of playback)"
@@ -143,7 +144,7 @@ _None._
 
 ### Ambiguities
 
-- **AMB-10** — TD-02 is titled "Upload Protocol for up to 10GB **with Resume**" and its Recommendation states "S3 multipart gives resume natively … per-part presigned URLs are issued in batches … re-requestable on resume", but no TD or revision fixes the **resume contract** that the Cross-layer API must expose. Two coupled points stay open: (1) **who tracks completed parts** — after an interrupted upload (tab closed, network drop), does the client hold the per-part `ETag`s itself, or does the API expose a "list uploaded parts" operation backed by S3 `ListParts` on the stored `uploadId`? (2) **complete payload** — does the client send `parts: [{ partNumber, etag }]` to the complete endpoint, or does the API assemble the list server-side through `ListParts` before `CompleteMultipartUpload`? The endpoint set and DTOs of the upload flow (initiate / part URLs / complete, plus any list-parts endpoint) can't be specified as SIs without this, and the deferred frontend uploader (see `## Non-UI / Deferred Capabilities`) will consume whichever shape is fixed here. Explicit choice: (a) the client tracks the ETags and sends `parts[]` on complete, and a resumed session that lost its local state restarts the upload; (b) the API exposes a list-parts endpoint (S3 `ListParts` on the stored `uploadId`) so any client can resume, and complete takes the client-sent `parts[]`; (c) the API exposes list-parts **and** builds the part list server-side on complete (the client sends no ETags). Record the choice as a revision of phase-03-videos/TD-02 via `/plan-resolve phase-03-videos`.
+_None._
 
 ### Missing Decisions
 
@@ -197,3 +198,4 @@ _None._ _(`## UI Inventory` absent — check not applicable.)_
 - **AMB-9** _(resolved_by phase-03-videos/TD-11)_ — Option (a): minimal owner-only `GET` of the video by its unique identifier (TD-08 slug), returning `id`, `slug`, `title`, `processingStatus`, `processingErrorCode` (when `failed`), the extracted metadata (TD-11/AMB-4, when `ready`) and created/updated timestamps. Non-owner or missing → 404. No listing in this phase; phase 04 extends the resource. Recorded as a TD-11 revision.
 - **MD-3** _(resolved_by phase-03-videos/TD-15)_ — Worker write path for `playback.mp4` (up to ~10 GiB, above the 5 GiB `PutObject` cap) had no TD. Closed by `/research` adding TD-15 (Worker Output Write Path — scratch disk and upload of `playback.mp4`, Backend); its pending decision is tracked as OQ-15.
 - **OQ-15** _(resolved_by phase-03-videos/TD-15)_ — TD-15 decided: A — dedicated per-container scratch volume (`WORKER_SCRATCH_DIR`) + per-job dir `{videoId}/` wiped at attempt start, in `finally` and on boot; `playback.mp4` and thumbnail uploaded via `@aws-sdk/lib-storage` `Upload` (64 MiB parts, `queueSize` 4). Libraries: `@aws-sdk/lib-storage`, `@aws-sdk/client-s3`; `library-refs.md` updated with `@aws-sdk/lib-storage`.
+- **AMB-10** _(resolved_by phase-03-videos/TD-02)_ — Option (b): owner-only list-parts endpoint, available only while the video is `draft`, backed by S3 `ListParts` on the stored `uploadId`, returning `partNumber`, `etag` and size per part — the client resumes even after closing the tab, re-uploading only missing parts with fresh presigned URLs. Complete takes the client-sent `parts[{ partNumber, etag }]` and the API calls `CompleteMultipartUpload` with that list. Recorded as a TD-02 revision.

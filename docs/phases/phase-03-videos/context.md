@@ -3,12 +3,12 @@ kind: phase
 name: phase-03-videos
 sources_mtime:
   docs/project-plan.md: "2026-12-01T15:51:02-03:00"
-  docs/decisions/technical-decisions-phase-03-videos.md: "2026-12-01T16:52:33-03:00"
+  docs/decisions/technical-decisions-phase-03-videos.md: "2026-12-01T16:56:46-03:00"
   docs/decisions/technical-decisions-openapi-docs-nestjs.md: "2026-12-01T15:52:26-03:00"
   docs/phases/phase-01-configuracao-base/context.md: "2026-12-01T15:52:26-03:00"
   docs/phases/phase-02-auth/context.md: "2026-12-01T15:52:26-03:00"
   docs/phases/phase-02-auth-frontend/context.md: "2026-12-01T15:52:26-03:00"
-  docs/phases/phase-03-videos/library-refs.md: "2026-12-01T16:54:34-03:00"
+  docs/phases/phase-03-videos/library-refs.md: "2026-12-01T16:56:46-03:00"
   .claude/skills/testing-guide-nestjs-project/SKILL.md: "2026-12-01T15:51:02-03:00"
 ---
 
@@ -47,7 +47,7 @@ sources_mtime:
 |-----|--------|-------|-------|--------|----------|-----------|
 | phase-03-videos/TD-01 | phase | Backend | Processing Queue Technology | decided | A (BullMQ + Redis via @nestjs/bullmq) | @nestjs/bullmq, bullmq |
 | phase-03-videos/TD-02 | phase | Cross-layer | Upload Protocol for up to 10GB with Resume | decided | A (S3 multipart, presigned part URLs, direct-to-storage) | @aws-sdk/client-s3, @aws-sdk/s3-request-presigner |
-|     └─ Last revision: 2026-12-01 — Fixa a regra de tamanho no complete (IC-3): após o `CompleteMultipartUpload`, a… | | | | | | |
+|     └─ Last revision: 2026-12-01 — Fixa o contrato de retomada do upload (AMB-10), opção (b): a API expõe um… | | | | | | |
 | phase-03-videos/TD-03 | phase | Backend | Bucket and Object Key Layout | decided | A (single private bucket, videos/{videoUuid}/... keys) | — |
 | phase-03-videos/TD-04 | phase | Backend | Storage Endpoint Resolution for Presigned URLs (Docker vs B… | decided | A (internal S3_ENDPOINT + S3_PUBLIC_ENDPOINT) | @aws-sdk/client-s3, @aws-sdk/s3-request-presigner |
 |     └─ Last revision: 2026-12-01 — Fixa qual endpoint assina cada URL pré-assinada (AMB-8): **dois presigners**… | | | | | | |
@@ -102,6 +102,7 @@ _Source files:_
 - 2026-12-01 — Fixa o dono e o payload do pré-cadastro (AMB-3): o vídeo pertence ao **Channel** (FK `channel_id` → `channels`), resolvido a partir do usuário autenticado (relação 1:1 de phase-02-auth). Campos obrigatórios no initiate: `title` (1–100 caracteres), `fileName`, `contentType` (allowlist de TD-13) e `sizeBytes` (1 byte a 10 GiB). Descrição, categoria e thumbnail customizada ficam para a fase 04. _Rationale:_ escolher o dono errado forçaria migração na fase 04 (Gerenciamento de Vídeos e Canal); o canal é a entidade dona do conteúdo.
 - 2026-12-01 — Fixa o critério mensurável de "sem impacto na performance" (AMB-5): (1) nenhum endpoint da API recebe os bytes do vídeo — o upload vai direto ao storage em partes pré-assinadas, e um teste e2e prova isso enviando as partes direto ao MinIO; (2) initiate, obtenção de URLs de partes e complete trafegam apenas metadados, com custo independente do tamanho do arquivo; (3) o limite de 10 GiB é validado no initiate (10 GiB + 1 byte → 400) e o tamanho de parte garante que 10 GiB cabem no limite de 10.000 partes do S3; (4) extração de metadados, thumbnail e normalização rodam no container do worker, nunca no processo da API. _Rationale:_ um E2E real de 10 GB é inviável em CI; o critério é estrutural e verificável com arquivos pequenos.
 - 2026-12-01 — Fixa a regra de tamanho no complete (IC-3): após o `CompleteMultipartUpload`, a API faz `HeadObject` do objeto montado e rejeita o upload se o tamanho real for **maior que 10 GiB** ou **diferente do `sizeBytes` declarado no initiate**. A rejeição segue a transição `draft → failed` com `processing_error_code = INVALID_SIZE` (TD-11): objeto apagado, nenhum job enfileirado, resposta 422 com o código de domínio `INVALID_SIZE` — mesmo tratamento da rejeição por assinatura (`INVALID_CONTENT`, TD-13). A coluna `size_bytes` guarda o tamanho **real** lido no `HeadObject`, não o declarado. _Rationale:_ as URLs pré-assinadas de parte não limitam o tamanho de cada parte, então o limite de 10 GiB e o valor declarado só podem ser garantidos no complete; sem código e transição definidos, a rejeição não teria estado legal.
+- 2026-12-01 — Fixa o contrato de retomada do upload (AMB-10), opção (b): a API expõe um endpoint de **listagem das partes já enviadas**, restrito ao dono do vídeo e disponível só enquanto `processing_status = draft`, que chama S3 `ListParts` sobre o `uploadId` guardado no vídeo e devolve, para cada parte, `partNumber`, `etag` e tamanho. Com isso o cliente retoma mesmo após fechar a aba ou perder o estado local: compara a lista com as partes do arquivo, pede novas URLs pré-assinadas só para as partes que faltam e as reenvia. No complete, o cliente envia `parts: [{ partNumber, etag }]` e a API chama `CompleteMultipartUpload` com essa lista (seguido do `HeadObject` da revisão IC-3). _Rationale:_ a retomada não pode depender de estado guardado no navegador; `ListParts` dá ao cliente a verdade do storage sem a API montar a lista sozinha, e o complete continua com a semântica padrão do S3.
 
 ### phase-03-videos/TD-03
 
