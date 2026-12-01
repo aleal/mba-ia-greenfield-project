@@ -1,11 +1,11 @@
 ---
 kind: phase
 name: phase-03-videos
-status: dirty
+status: clean
 issue_count: 0
 sources_mtime:
-  docs/phases/phase-03-videos/context.md: "2026-12-01T20:45:48-03:00"
-  docs/decisions/technical-decisions-phase-03-videos.md: "2026-12-01T20:41:49-03:00"
+  docs/phases/phase-03-videos/context.md: "2026-12-01T20:48:52-03:00"
+  docs/decisions/technical-decisions-phase-03-videos.md: "2026-12-01T20:48:22-03:00"
 issues:
   - id: IC-10
     status: resolved
@@ -213,6 +213,8 @@ _None._
 ### UI Coverage Gaps
 
 _None._ _(`## UI Inventory` absent — check not applicable.)_
+
+_Iteration 21:_ checked the two TD-02 revisions that closed the iteration-20 notes. They supersede the iteration-20 suggestion to delete before the update. (1) Rejection order (conditional `draft → failed` → `DeleteObject` → 422) is coherent with IC-6/IC-8: a concurrent complete that re-reads after the update sees `failed` and gets 409, and P-3 (503, state unchanged) now only applies before the transition. (2) `parts[]` required and validated on the resume path matches the single PB-2 DTO. No new contradiction. Two notes for `/plan-build`, neither of them an issue: (a) TD-11 transition (2) and the TD-13 Recommendation still say the rejected object "is deleted". Read that through the TD-02 revision: deletion is best-effort after the update, and a failed `DeleteObject` leaves an orphan that no lifecycle rule collects, since `AbortIncompleteMultipartUpload` only covers incomplete multiparts. Log it with the video id and key so it can be cleaned up by hand. (b) Narrow race: complete B re-reads `draft` + object present and takes the IC-8 resume path while complete A rejects the same content and then deletes the object. B's size `HeadObject` or signature read can hit `NotFound`/`NoSuchKey` and answer 503 `STORAGE_UNAVAILABLE` instead of 409. A retry re-reads `failed` and gets 409, so it converges with no stuck state. Map `NotFound`/`NoSuchKey` on the resume path to a re-read of the video (not `draft` → 409) in the complete SI if you want the exact contract.
 
 _Iteration 20:_ checked the IC-8 revision of TD-02 (resumable complete) and the IC-9 revisions of TD-07/TD-09 (index-based `-map`). IC-8 is coherent with TD-11's closed state machine, the TD-01 IC-4 enqueue compensation and P-3: two concurrent resumed completes still converge through the conditional update (the loser gets 409). In the rejection path, `DeleteObject` must run **before** the conditional `draft → failed`, otherwise P-3's "state unchanged" can't hold. Write it that way in the complete SI. Side effect, not an issue: if the delete succeeds and the DB update then fails, a retry finds `draft` with no object and gets 410 `UPLOAD_EXPIRED`. That's acceptable, since the content was invalid anyway. IC-9 removes the `0:v:0` cover-art mismatch but leaves the "no non-cover video stream" case undefined (IC-10). Small detail for the DTO SI: on the resume path the `parts[]` body is ignored, but it is still validated, so a retrying client must resend it.
 
