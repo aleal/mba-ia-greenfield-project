@@ -3,7 +3,7 @@ kind: phase
 name: phase-03-videos
 sources_mtime:
   docs/project-plan.md: "2026-12-01T15:51:02-03:00"
-  docs/decisions/technical-decisions-phase-03-videos.md: "2026-12-01T20:05:52-03:00"
+  docs/decisions/technical-decisions-phase-03-videos.md: "2026-12-01T20:14:26-03:00"
   docs/decisions/technical-decisions-openapi-docs-nestjs.md: "2026-12-01T15:52:26-03:00"
   docs/phases/phase-01-configuracao-base/context.md: "2026-12-01T15:52:26-03:00"
   docs/phases/phase-02-auth/context.md: "2026-12-01T15:52:26-03:00"
@@ -72,7 +72,7 @@ sources_mtime:
 | phase-03-videos/TD-12 | phase | Backend | Processing Failure and Abandoned-Upload Policy | decided | A (3 retries exp. backoff, reprocess endpoint, multipart lifecycle) | bullmq, @aws-sdk/client-s3 |
 |     └─ Last revision: 2026-12-01 — Fixa o limite de tempo do enfileiramento no reprocessamento (PB-13; regra na… | | | | | | |
 | phase-03-videos/TD-13 | phase | Cross-layer | Upload Input Acceptance Policy and Content Validation | decided | B (declared allowlist + signature check + ffprobe authority) | — |
-|     └─ Last revision: 2026-12-01 — Fixa a classificação da falha do ffprobe (PB-14): se o `HeadObject` do… | | | | | | |
+|     └─ Last revision: 2026-12-01 — Confirma a remoção do `.m4v` da allowlist de extensões (IC-7): a allowlist de… | | | | | | |
 | phase-03-videos/TD-14 | phase | Backend | Test Strategy for the Queue Consumer, Video Worker and FFm… | decided | A (pyramid on real Compose infra + real ffmpeg + fixtures) | — |
 |     └─ Last revision: 2026-12-01 — Fixa a imagem do worker nos testes (PB-11; detalhes na revisão PB-11 de TD-06)… | | | | | | |
 | phase-03-videos/TD-15 | phase | Backend | Worker Output Write Path (Scratch Disk and Upload of playba… | decided | A (dedicated scratch volume + lib-storage Upload, 64 MiB parts) | @aws-sdk/lib-storage, @aws-sdk/client-s3 |
@@ -239,6 +239,7 @@ _Source files:_
 - 2026-12-01 — Fixa a relação entre assinatura e MIME declarado: a assinatura do container verificada nos primeiros 4 KB no complete precisa corresponder a **qualquer um dos formatos permitidos** (ISO-BMFF ou Matroska/WebM); **não** precisa coincidir com o `contentType` declarado no initiate. Assinatura fora da allowlist → 422 `INVALID_CONTENT` (sem mudança). _Rationale:_ navegadores e SOs rotulam MIME de forma inconsistente (`.mkv`/`.webm`, `.mov`/`.mp4` compartilham containers); exigir correspondência exata rejeitaria uploads válidos sem ganho de segurança, já que o ffprobe é a autoridade final.
 - 2026-12-01 — Fixa a relação entre extensão e MIME no initiate (PB-10): a extensão do `fileName` **não precisa corresponder** ao `contentType`. Cada um é validado só contra a própria allowlist: extensões `.mp4`, `.mov`, `.webm`, `.mkv`; tipos `video/mp4`, `video/quicktime`, `video/webm`, `video/x-matroska`. _Rationale:_ pelo mesmo motivo da revisão anterior (navegadores e SOs rotulam de forma inconsistente e containers são compartilhados), cruzar os dois rejeitaria uploads válidos; assinatura e ffprobe continuam sendo os portões de conteúdo.
 - 2026-12-01 — Fixa a classificação da falha do ffprobe (PB-14): se o `HeadObject` do original **funcionou** e o ffprobe sai com código **diferente de zero** ou **sem JSON válido**, a falha é **permanente**, com `processing_error_code = UNSUPPORTED_FORMAT` (arquivo corrompido ou truncado, como a fixture `truncated.mp4` de TD-14), sem retry. Falha no `HeadObject`, erro de rede ou de storage é **transitória** e entra no retry de TD-12. _Rationale:_ o `HeadObject` antes do probe separa "o storage está acessível e o objeto existe" de "o arquivo não é um vídeo legível", então uma saída inválida do ffprobe com o objeto acessível aponta para o conteúdo e não para a infraestrutura.
+- 2026-12-01 — Confirma a remoção do `.m4v` da allowlist de extensões (IC-7): a allowlist de extensões do `fileName` no initiate fica **`.mp4`, `.mov`, `.webm`, `.mkv`** (quatro), como na revisão PB-10, e substitui a lista de cinco extensões (`.mp4 .m4v .mov .webm .mkv`) da Recommendation. A allowlist de tipos continua a do Decision — `video/mp4`, `video/quicktime`, `video/webm`, `video/x-matroska` —, **sem `video/x-m4v`**. A família ISO-BMFF continua aceita na assinatura do complete e no ffprobe (`mov,mp4,m4a,3gp,3g2,mj2`); só a extensão `.m4v` declarada deixa de passar no initiate. _Rationale:_ allowlist restringida por política — manter `.m4v` exigiria também aceitar `video/x-m4v` (rótulo que navegadores e SOs dão a esses arquivos), ampliando o contrato Cross-layer sem necessidade; um `.m4v` renomeado para `.mp4` passa nos portões de conteúdo normalmente.
 
 ### phase-03-videos/TD-14
 

@@ -2,14 +2,15 @@
 kind: phase
 name: phase-03-videos
 status: dirty
-issue_count: 1
+issue_count: 0
 sources_mtime:
   docs/phases/phase-03-videos/context.md: "2026-12-01T20:11:36-03:00"
   docs/decisions/technical-decisions-phase-03-videos.md: "2026-12-01T20:05:52-03:00"
 issues:
   - id: IC-7
-    status: open
+    status: resolved
     summary: "TD-13 extension allowlist: Recommendation has .m4v, PB-10 revision omits it"
+    resolved_by: phase-03-videos/TD-13
   - id: IC-6
     status: resolved
     summary: "Concurrent complete loser re-reads draft before winner commits → 410, not 409"
@@ -175,7 +176,7 @@ advisories: []
 
 ### Inconsistencies
 
-- **IC-7** — The TD-13 Recommendation fixes the declared-input contract as containers "MP4/M4V/MOV (ISO-BMFF) and WebM/MKV" with "extensions `.mp4 .m4v .mov .webm .mkv`" (five). The TD-13 PB-10 revision restates the extension allowlist as "extensões `.mp4`, `.mov`, `.webm`, `.mkv`" (four) and gives no reason for dropping `.m4v`. TD-02 (AMB-3 revision) validates `fileName` against "the TD-13 allowlist", so the initiate DTO can't be written until this is settled. A related gap: browsers and OSes usually label `.m4v` files `video/x-m4v`, which is not in the MIME allowlist (`video/mp4`, `video/quicktime`, `video/webm`, `video/x-matroska`). So even with `.m4v` kept, a browser-labelled `.m4v` upload would fail the `contentType` check at initiate. Explicit choice: (a) keep `.m4v` (five extensions) and decide whether to add `video/x-m4v` to the MIME allowlist; (b) confirm that `.m4v` is dropped (four extensions) and record the removal as an Append revision on TD-13, since the decided option B does not change.
+_None._
 
 ### Ambiguities
 
@@ -244,3 +245,4 @@ _Non-blocking notes for `/plan-build` (iteration 17, not issues):_ the PB-1…PB
 - **AMB-14** _(resolved_by phase-03-videos/TD-12, phase-03-videos/TD-15)_ — Option (b), as revisions to TD-12 and TD-15: the video stores `processing_attempt`, incremented in the same conditional update that moves it to `processing` (complete, `n = 1`, and reprocess); the job carries `n` and its `jobId` is `{videoId}-{n}` on both paths (TD-12 AMB-12 separator `-`, since BullMQ forbids `:` in custom job IDs). At job start the worker re-reads the video and completes the job as a no-op success, without writing, if the video is not in `processing` or `processing_attempt ≠ n`. Final transitions `→ ready` / `→ failed` are conditional on `processing` + same `processing_attempt`; 0 rows affected → result discarded and only logged. Also recorded as a TD-12 revision (user request, not a validation issue): MinIO does not support the `AbortIncompleteMultipartUpload` lifecycle action (MinIO docs, S3 API compatibility); locally MinIO uses `MINIO_API_STALE_UPLOADS_EXPIRY=48h` (cleanup interval default 6h), and the 2-day lifecycle rule stays for S3 in production.
 - **IC-6** _(resolved_by phase-03-videos/TD-02)_ — Option (a), as a TD-02 revision adjusting the IC-5 rule, no lock: on `NoSuchUpload` (complete, list-parts or part URLs) the API re-reads the video; not `draft` → 409 `VIDEO_NOT_IN_UPLOAD`. Still `draft` → `HeadObject` on the TD-03 original key: object present (a concurrent complete already assembled the upload but has not yet applied its conditional update) → 409 `VIDEO_NOT_IN_UPLOAD`; absent → 410 `UPLOAD_EXPIRED`, video stays `draft`. Complete order unchanged.
 - **AMB-15** _(resolved_by phase-03-videos/TD-15)_ — Option (a), as a TD-15 revision replacing the `{videoId}/` of the Decision: each job's scratch dir is named by the job ID, `{videoId}-{n}/` under `WORKER_SCRATCH_DIR`, created at job start (after the AMB-14 start guard) and removed in `finally`; boot still wipes the whole scratch volume. Stalled jobs: ffmpeg/ffprobe run via async `execFile`, so the event loop is not blocked and BullMQ auto-renews the job lock (`lockRenewTime` = half of `lockDuration`) during long transcodes; worker uses the default `lockDuration` (30 s) with `maxStalledCount: 1` (BullMQ default, set explicitly), so only a worker that actually died gets its job re-delivered; the AMB-14 attempt check plus the per-job dir prevent cross-writes. The `stalled` event is logged. Also recorded as a TD-12 revision (user request, closing the point validation left for plan-build): the 2-day `AbortIncompleteMultipartUpload` lifecycle rule on the production S3 bucket is an infrastructure responsibility (configured outside the app, documented in CLAUDE.md/README); the app applies no lifecycle rules at boot. Locally, `MINIO_API_STALE_UPLOADS_EXPIRY=48h` stays.
+- **IC-7** _(resolved_by phase-03-videos/TD-13)_ — TD-13 extension allowlist: Recommendation listed `.m4v`, PB-10 revision omitted it. Option (b), as a TD-13 Append revision: `.m4v` removal confirmed; extension allowlist is `.mp4`, `.mov`, `.webm`, `.mkv` and the MIME allowlist stays the TD-13 Decision set (`video/mp4`, `video/quicktime`, `video/webm`, `video/x-matroska`), without `video/x-m4v`. ISO-BMFF stays accepted by the complete-time signature check and ffprobe. Rationale: allowlist tightened by policy.
