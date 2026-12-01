@@ -2,11 +2,14 @@
 kind: phase
 name: phase-03-videos
 status: dirty
-issue_count: 0
+issue_count: 1
 sources_mtime:
-  docs/phases/phase-03-videos/context.md: "2026-12-01T16:59:02-03:00"
-  docs/decisions/technical-decisions-phase-03-videos.md: "2026-12-01T16:58:48-03:00"
+  docs/phases/phase-03-videos/context.md: "2026-12-01T17:03:26-03:00"
+  docs/decisions/technical-decisions-phase-03-videos.md: "2026-12-01T17:01:20-03:00"
 issues:
+  - id: AMB-13
+    status: open
+    summary: "Enqueue failure after draft/failed→processing leaves video stuck in processing"
   - id: AMB-12
     status: resolved
     summary: "Reprocess endpoint: no access/eligibility/concurrency contract beyond content failures"
@@ -152,7 +155,7 @@ _None._
 
 ### Ambiguities
 
-_None._
+- **AMB-13** — The complete endpoint (TD-02 revisions AMB-11/IC-3; TD-11 transition (1)) and the reprocess endpoint (TD-12 revision AMB-12; TD-11 transition (5)) both do a **Postgres conditional update to `processing` and then enqueue a BullMQ job in Redis** — two writes on two stores with no transaction between them (TD-01 itself notes BullMQ gives up the "transactional enqueue" that pg-boss would offer). Nothing in context.md says what happens when the enqueue fails after the update succeeds (Redis down or timeout), or when Redis loses a job it accepted (restart without persistence). In both cases the video sits in `processing` with no job, and **there is no way out**: complete answers 409 `VIDEO_NOT_IN_UPLOAD`, reprocess answers 409 `VIDEO_NOT_REPROCESSABLE` (it only accepts `failed` + `PROCESSING_ERROR`), and BullMQ's stalled-job recovery only covers jobs that exist. Which order of the two writes, which HTTP response, and which recovery path the plan uses can't be inferred. Explicit choice (record as a TD-02/TD-12 revision, or a new TD via `/research` if you pick an outbox): (a) **compensating update**: enqueue after the conditional update; if enqueue fails, revert conditionally (`processing → draft` on complete, `processing → failed` + `PROCESSING_ERROR` on reprocess) and return 503 with a domain code, so the client can retry; Redis job loss is accepted as a documented risk (or covered by AOF persistence on the Redis container); (b) **transactional outbox**: write the job intent in the same Postgres transaction and have a relay publish it to BullMQ (adds a table and a poller); (c) **sweeper**: a periodic job finds videos in `processing` with no live BullMQ job older than N minutes and moves them to `failed` + `PROCESSING_ERROR`, so they become reprocessable; (d) accept the risk explicitly: no handling this phase, documented as a known gap and a backlog task.
 
 ### Missing Decisions
 
