@@ -3,7 +3,7 @@ kind: phase
 name: phase-03-videos
 sources_mtime:
   docs/project-plan.md: "2026-12-01T15:51:02-03:00"
-  docs/decisions/technical-decisions-phase-03-videos.md: "2026-12-01T17:19:52-03:00"
+  docs/decisions/technical-decisions-phase-03-videos.md: "2026-12-01T17:29:34-03:00"
   docs/decisions/technical-decisions-openapi-docs-nestjs.md: "2026-12-01T15:52:26-03:00"
   docs/phases/phase-01-configuracao-base/context.md: "2026-12-01T15:52:26-03:00"
   docs/phases/phase-02-auth/context.md: "2026-12-01T15:52:26-03:00"
@@ -31,46 +31,51 @@ sources_mtime:
 - Download do vídeo pelo usuário
 
 **Out of scope:** _Not specified._
+
 **Deliverables:** upload de até 10GB funcional, processamento automático do vídeo, streaming funcionando, URLs únicas geradas.
-**Affected subprojects:** _None named explicitly in this phase's section of project-plan.md._
+
+**Affected subprojects:** _None named explicitly in the phase body. The plan does not mention `nestjs-project` or any other subproject path for this phase._
+
 **Deferred subprojects:** _None._
-**Sequencing notes:** > Depende de: Fase 01, Fase 02 — Intro sentence: "Upload de arquivos grandes sem travar o sistema, processamento automático do vídeo e geração de URL única."
+
+**Sequencing notes:** "> Depende de: Fase 01, Fase 02". Phase intro (verbatim): "Upload de arquivos grandes sem travar o sistema, processamento automático do vídeo e geração de URL única."
 
 **Neighbors (for boundary detection only):**
 
-- **Phase 02:** Fluxo completo de criação de conta, confirmação por e-mail, login, logout e recuperação de senha. (Depende de: Fase 01)
-- **Phase 04:** Edição das informações do vídeo, fluxo de rascunho e publicação, painel de administração do canal e página pública. (Depende de: Fase 02, Fase 03)
+- **Phase 02:** Cadastro, Login e Gerenciamento de Conta: "Fluxo completo de criação de conta, confirmação por e-mail, login, logout e recuperação de senha."
+- **Phase 04:** Gerenciamento de Vídeos e Canal (Depende de: Fase 02, Fase 03): "Edição das informações do vídeo, fluxo de rascunho e publicação, painel de administração do canal e página pública."
 
 ## Decisions Index
 
 | Ref | Source | Scope | Topic | Status | Decision | Libraries |
 |-----|--------|-------|-------|--------|----------|-----------|
 | phase-03-videos/TD-01 | phase | Backend | Processing Queue Technology | decided | A (BullMQ + Redis via @nestjs/bullmq) | @nestjs/bullmq, bullmq |
-|     └─ Last revision: 2026-12-01 — Ajusta o alvo da compensação de enfileiramento no **complete** (IC-4), opção (b),… | | | | | | |
+|     └─ Last revision: 2026-12-01 — Ajusta o alvo da compensação de enfileiramento no complete (IC-4), opção (b)… | | | | | | |
 | phase-03-videos/TD-02 | phase | Cross-layer | Upload Protocol for up to 10GB with Resume | decided | A (S3 multipart, presigned part URLs, direct-to-storage) | @aws-sdk/client-s3, @aws-sdk/s3-request-presigner |
-|     └─ Last revision: 2026-12-01 — Ajusta a regra da revisão IC-5 (IC-6), opção (a): diante de `NoSuchUpload` (complete, l… | | | | | | |
-| phase-03-videos/TD-03 | phase | Backend | Bucket and Object Key Layout | decided | A (single private bucket, videos/{videoUuid}/... keys) | — |
-| phase-03-videos/TD-04 | phase | Backend | Storage Endpoint Resolution for Presigned URLs (Docker vs B… | decided | A (internal S3_ENDPOINT + S3_PUBLIC_ENDPOINT) | @aws-sdk/client-s3, @aws-sdk/s3-request-presigner |
-|     └─ Last revision: 2026-12-01 — Fixa qual endpoint assina cada URL pré-assinada (AMB-8): **dois presigners**… | | | | | | |
+|     └─ Last revision: 2026-12-01 — Ajusta a regra da revisão IC-5 (IC-6), opção (a): diante de NoSuchUpload… | | | | | | |
+| phase-03-videos/TD-03 | phase | Backend | Bucket and Object Key Layout | decided | A (single private bucket; videos/{videoUuid}/… keys) | — |
+|     └─ Last revision: 2026-12-01 — Persiste as chaves de storage na linha do vídeo em vez de derivá-las do UUID… | | | | | | |
+| phase-03-videos/TD-04 | phase | Backend | Storage Endpoint Resolution for Presigned URLs (Docker vs Br… | decided | A (internal S3_ENDPOINT + S3_PUBLIC_ENDPOINT) | @aws-sdk/client-s3, @aws-sdk/s3-request-presigner |
+|     └─ Last revision: 2026-12-01 — Fixa qual endpoint assina cada URL pré-assinada (AMB-8): dois presigners… | | | | | | |
 | phase-03-videos/TD-05 | phase | Repo-wide | Local MinIO Image Source | decided | A (last official MinIO image, pinned) | — |
-| phase-03-videos/TD-06 | phase | Backend | Video Worker Runtime Topology | decided | A (same codebase, separate entrypoint + own container with ffmpeg) | — |
+| phase-03-videos/TD-06 | phase | Backend | Video Worker Runtime Topology | decided | A (same codebase, separate entrypoint + own Compose container w/ ffmpeg) | — |
 | phase-03-videos/TD-07 | phase | Backend | FFmpeg Integration and Input Access | decided | A (execFile ffprobe/ffmpeg, presigned-URL input) | — |
-|     └─ Last revision: 2026-12-01 — Fixa o frame e o formato do thumbnail: o frame é extraído em **10% da duração** (`-ss` antes… | | | | | | |
+|     └─ Last revision: 2026-12-01 — Fixa o frame e o formato do thumbnail: frame em 10% da duração, JPEG ≤1280 px… | | | | | | |
 | phase-03-videos/TD-08 | phase | Cross-layer | Unique Public Video Identifier (URL Slug) | decided | A (random 11-char base64url slug, unique constraint, retry) | — |
 | phase-03-videos/TD-09 | phase | Cross-layer | Playback Format for Streaming | decided | B (single normalized MP4 H.264/AAC +faststart) | — |
-|     └─ Last revision: 2026-12-01 — Fixa os parâmetros do transcode: quando o remux não basta (codec de vídeo ≠ H.264 ou de áudio… | | | | | | |
+|     └─ Last revision: 2026-12-01 — Fixa os parâmetros do transcode: libx264 veryfast CRF 23, AAC 128 kbps… | | | | | | |
 | phase-03-videos/TD-10 | phase | Cross-layer | Delivery Mechanism for Streaming and Download | decided | A (short-lived presigned GET URLs; download via Content-Disposition) | @aws-sdk/s3-request-presigner |
-|     └─ Last revision: 2026-12-01 — Fixa validade e arquivo das URLs de entrega (pontos não bloqueantes da validação… | | | | | | |
-| phase-03-videos/TD-11 | phase | Cross-layer | Video Status Model | decided | B (orthogonal processing_status) | — |
-|     └─ Last revision: 2026-12-01 — Define a superfície de leitura do status para o dono (AMB-9): a fase 03 entrega… | | | | | | |
-| phase-03-videos/TD-12 | phase | Backend | Processing Failure and Abandoned-Upload Policy | decided | A (3 attempts exp. backoff; reprocess endpoint; 2-day multipart abort) | bullmq, @aws-sdk/client-s3 |
-|     └─ Last revision: 2026-12-01 — Fixa a responsabilidade pela regra de lifecycle de produção: a regra `AbortIncompleteMu… | | | | | | |
-| phase-03-videos/TD-13 | phase | Cross-layer | Upload Input Acceptance Policy and Content Validation | decided | B (declared allowlist + signature check at complete + ffprobe authority) | — |
-|     └─ Last revision: 2026-12-01 — Fixa a relação entre assinatura e MIME declarado: a assinatura do container verificada nos… | | | | | | |
-| phase-03-videos/TD-14 | phase | Backend | Test Strategy for Queue Consumer, Video Worker and FFmpeg P… | decided | A (pyramid on real Compose infra + real ffmpeg + tiny fixtures) | — |
-|     └─ Last revision: 2026-12-01 — Fixa como os testes dentro do container exercitam URLs pré-assinadas (IC-1): as… | | | | | | |
-| phase-03-videos/TD-15 | phase | Backend | Worker Output Write Path (Scratch Disk and Upload of playba… | decided | A (per-container scratch volume WORKER_SCRATCH_DIR, per-job dir wiped; outputs via lib-storage Upload, 64 MiB parts) | @aws-sdk/lib-storage, @aws-sdk/client-s3 |
-|     └─ Last revision: 2026-12-01 — Fixa a identidade do diretório de scratch por job (AMB-15), substituindo o `{videoId}/`… | | | | | | |
+|     └─ Last revision: 2026-12-01 — Fixa validade e arquivo das URLs de entrega (pontos não bloqueantes, iter. 9)… | | | | | | |
+| phase-03-videos/TD-11 | phase | Cross-layer | Video Status Model | decided | B (orthogonal processing_status; visibility in phase 04) | — |
+|     └─ Last revision: 2026-12-01 — Define a superfície de leitura do status para o dono (AMB-9): endpoint mínimo… | | | | | | |
+| phase-03-videos/TD-12 | phase | Backend | Processing Failure and Abandoned-Upload Policy | decided | A (3 attempts exp. backoff 30s; reprocess endpoint; lifecycle abort 2d) | bullmq, @aws-sdk/client-s3 |
+|     └─ Last revision: 2026-12-01 — Fixa a responsabilidade pela regra de lifecycle de produção (Abort… 2 dias)… | | | | | | |
+| phase-03-videos/TD-13 | phase | Cross-layer | Upload Input Acceptance Policy and Content Validation | decided | B (MIME allowlist + size at initiate; 4 KB signature check; ffprobe final) | — |
+|     └─ Last revision: 2026-12-01 — Fixa a relação entre assinatura e MIME declarado (primeiros 4 KB no complete)… | | | | | | |
+| phase-03-videos/TD-14 | phase | Backend | Test Strategy for Queue Consumer, Video Worker and FFmpeg | decided | A (pyramid on real Compose infra + real ffmpeg + scripted fixtures) | — |
+|     └─ Last revision: 2026-12-01 — Fixa como os testes no container exercitam URLs pré-assinadas (IC-1)… | | | | | | |
+| phase-03-videos/TD-15 | phase | Backend | Worker Output Write Path (Scratch Disk and Upload of outputs) | decided | A (per-container scratch volume WORKER_SCRATCH_DIR; lib-storage Upload 64 MiB parts) | @aws-sdk/lib-storage, @aws-sdk/client-s3 |
+|     └─ Last revision: 2026-12-01 — Fixa a identidade do diretório de scratch por job (AMB-15), substituindo {videoId}/… | | | | | | |
 
 _Source files:_
 
@@ -119,6 +124,9 @@ _Source files:_
 
 **Recommendation:** this phase has one consumer flow, and draft and unlisted videos (phase 04) must not leak, so private-by-default with presigned reads is the safe baseline. The per-video prefix keeps deletion and cost accounting trivial. Use the internal UUID, not the public slug, in keys. Add an `AbortIncompleteMultipartUpload` lifecycle rule (see TD-12). Revisit C only if thumbnail presigning shows up as a cost in phase 07 listings.
 **Libraries:** —
+
+**Revisions:**
+- 2026-12-01 — Persiste as chaves de storage na linha do vídeo em vez de derivá-las do UUID no código: `original_key` (NOT NULL, gravada ao criar o rascunho com `videos/{videoUuid}/original`), `playback_key` e `thumbnail_key` (nullable, gravadas pelo worker no mesmo update condicional da transição para `ready`, com `videos/{videoUuid}/playback.mp4` e `videos/{videoUuid}/thumbnail.jpg`). O layout (bucket privado único, prefixo `videos/{videoUuid}/`) e a Option A não mudam. API (presign, `HeadObject`, entrega de TD-10) e worker (leitura do original, TD-07) passam a ler a chave da coluna. _Rationale:_ o registro do vídeo passa a dizer onde estão o arquivo e o thumbnail sem depender de convenção espalhada no código. `playback_key`/`thumbnail_key` nulos até `ready` também deixam explícito que os derivados ainda não existem.
 
 ### phase-03-videos/TD-04
 
@@ -366,11 +374,11 @@ _Source files:_
 ## Inherited Conventions
 
 - Backend config uses `@nestjs/config` with namespaced `registerAs(name, () => ({...}))` factories — one file per domain in `src/config/`. _(from phase 01)_
-- Env variables are validated by a Joi schema in `src/config/env.validation.ts`, passed to `ConfigModule.forRoot({ validationSchema, validationOpt... _(from phase 01)_
-- Config is injected into modules via `ConfigType<typeof xxxConfig>` and `@Inject(xxxConfig.KEY)`; the same factory is importable as a plain function for... _(from phase 01)_
+- Env variables are validated by a Joi schema in `src/config/env.validation.ts`, passed to `ConfigModule.forRoot({ validationSchema, validationOptions:... _(from phase 01)_
+- Config is injected into modules via `ConfigType<typeof xxxConfig>` and `@Inject(xxxConfig.KEY)`; the same factory is importable as a plain function... _(from phase 01)_
 - `data-source.ts` loads `.env` via `import 'dotenv/config'` at the top, then imports `databaseConfig` and calls it as a plain function. _(from phase 01)_
-- Database connection parameters (host, port, etc.) are sourced from a single `databaseConfig` factory — never duplicated between `AppModule` and `data... _(from phase 01)_
-- `TypeOrmModule.forRootAsync` is used (not `forRoot`), with `imports: [ConfigModule]`, `inject: [databaseConfig.KEY]`, `useFactory` returning op... _(from phase 01)_
+- Database connection parameters (host, port, etc.) are sourced from a single `databaseConfig` factory — never duplicated between `AppModule` and... _(from phase 01)_
+- `TypeOrmModule.forRootAsync` is used (not `forRoot`), with `imports: [ConfigModule]`, `inject: [databaseConfig.KEY]`, `useFactory` returning options... _(from phase 01)_
 
 ## Inherited Deferred Capabilities
 
