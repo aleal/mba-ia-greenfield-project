@@ -2,11 +2,17 @@
 kind: phase
 name: phase-03-videos
 status: dirty
-issue_count: 0
+issue_count: 2
 sources_mtime:
-  docs/phases/phase-03-videos/context.md: "2026-12-01T17:08:19-03:00"
-  docs/decisions/technical-decisions-phase-03-videos.md: "2026-12-01T17:06:07-03:00"
+  docs/phases/phase-03-videos/context.md: "2026-12-01T17:10:39-03:00"
+  docs/decisions/technical-decisions-phase-03-videos.md: "2026-12-01T17:10:20-03:00"
 issues:
+  - id: IC-5
+    status: open
+    summary: "Concurrent/repeated complete hits NoSuchUpload → 410 instead of the promised 409"
+  - id: AMB-14
+    status: open
+    summary: "Worker behavior for a job whose video is not in processing (ghost job after timeout)"
   - id: IC-4
     status: resolved
     summary: "Complete retry after 503 QUEUE_UNAVAILABLE hits consumed uploadId → 410 re-upload"
@@ -156,11 +162,11 @@ advisories: []
 
 ### Inconsistencies
 
-_None._
+- **IC-5** — TD-02 (revision AMB-11) says that "um segundo complete concorrente recebe esse mesmo 409" `VIDEO_NOT_IN_UPLOAD`, because the conditional `draft → processing` update arbitrates the race. Its item (2) maps every S3 `NoSuchUpload` to **410** `UPLOAD_EXPIRED` with "o vídeo **permanece em `draft`**". The fixed order of complete (TD-01 revision IC-4 and TD-02 revision IC-3) is `CompleteMultipartUpload` → `HeadObject` → signature check → conditional update → `add`, so the S3 call runs **before** the arbiter. A second complete that passes the `draft` pre-check while the first is still in flight calls `CompleteMultipartUpload` on an `uploadId` the winner has already consumed. S3 answers `NoSuchUpload`, and the loser gets 410 "upload expired" even though nothing expired. The video is also not in `draft`: it is `processing`, or `failed` with `INVALID_SIZE`/`INVALID_CONTENT` if the winner rejected it. The same happens to a client retrying complete after a network drop. The two statements cannot both hold under the decided order. Explicit choice: (a) on `NoSuchUpload` from complete / list-parts / part-URLs, re-read the video. If it is no longer `draft`, answer 409 `VIDEO_NOT_IN_UPLOAD`. Only if it is still `draft` answer 410 `UPLOAD_EXPIRED` (cheap, keeps the order and the state machine; record as a TD-02 revision). (b) Claim the video before calling S3, for example with a conditional "completing" marker or row lock (adds a state or lock, so it reopens TD-11). (c) Accept 410 for the lost race and drop the "concurrent second complete gets 409" guarantee from AMB-11.
 
 ### Ambiguities
 
-_None._
+- **AMB-14** — The TD-01 revision AMB-13 covers an `add` failure that is a "Redis fora do ar **ou timeout**". On a timeout the BullMQ `add` may already have been applied in Redis. The API still runs its compensating update: on complete to `failed` + `PROCESSING_ERROR` (IC-4), on reprocess back to `failed` + `PROCESSING_ERROR` (TD-12). Redis AOF then keeps this "ghost" job, and the worker picks it up for a video that is **not** in `processing`. If the owner reprocesses, `{videoId}-{n}` runs next to the ghost job on the same video and the same TD-03/TD-15 output keys. TD-15 only says the final `→ ready` is a *conditional* transition. Nothing says what the worker does when the video is not in `processing` at job start, or when that conditional `→ ready` / `→ failed` matches no row. Without a rule the worker either spends a full transcode of up to 10 GiB on a dead job and then throws, which BullMQ retries pointlessly, or writes an illegal transition that TD-11 forbids. Explicit choice: (a) Guard at job start: load the video and, if `processing_status ≠ processing`, log and complete the job as a no-op (no retry). Any conditional final transition that matches 0 rows is also logged and treated as a no-op success, and output objects are left as they are (deterministic keys). Record as a TD-15 or TD-12 revision. (b) (a) plus binding the job to its attempt: the job carries `n`, and the worker no-ops when the video's persisted attempt counter ≠ `n`. This also stops the ghost job and the reprocess job running at the same time. (c) Accept the risk and document it next to the AMB-13 "risco aceito" note (not recommended: the outcome of the conditional transition is still undefined for the implementer).
 
 ### Missing Decisions
 
