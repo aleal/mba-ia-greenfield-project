@@ -3,12 +3,11 @@ kind: phase
 name: phase-03-videos
 sources_mtime:
   docs/project-plan.md: "2026-12-01T15:51:02-03:00"
-  docs/decisions/technical-decisions-phase-03-videos.md: "2026-12-01T17:29:34-03:00"
+  docs/decisions/technical-decisions-phase-03-videos.md: "2026-12-01T17:48:11-03:00"
   docs/decisions/technical-decisions-openapi-docs-nestjs.md: "2026-12-01T15:52:26-03:00"
   docs/phases/phase-01-configuracao-base/context.md: "2026-12-01T15:52:26-03:00"
   docs/phases/phase-02-auth/context.md: "2026-12-01T15:52:26-03:00"
   docs/phases/phase-02-auth-frontend/context.md: "2026-12-01T15:52:26-03:00"
-  docs/phases/phase-03-videos/library-refs.md: "2026-12-01T17:22:35-03:00"
   .claude/skills/testing-guide-nestjs-project/SKILL.md: "2026-12-01T15:51:02-03:00"
 ---
 
@@ -52,12 +51,13 @@ sources_mtime:
 | phase-03-videos/TD-01 | phase | Backend | Processing Queue Technology | decided | A (BullMQ + Redis via @nestjs/bullmq) | @nestjs/bullmq, bullmq |
 |     └─ Last revision: 2026-12-01 — Ajusta o alvo da compensação de enfileiramento no complete (IC-4), opção (b)… | | | | | | |
 | phase-03-videos/TD-02 | phase | Cross-layer | Upload Protocol for up to 10GB with Resume | decided | A (S3 multipart, presigned part URLs, direct-to-storage) | @aws-sdk/client-s3, @aws-sdk/s3-request-presigner |
-|     └─ Last revision: 2026-12-01 — Ajusta a regra da revisão IC-5 (IC-6), opção (a): diante de NoSuchUpload… | | | | | | |
+|     └─ Last revision: 2026-12-01 — Adia a configuração de CORS do bucket (o `ExposeHeaders: ETag` citado nos Cons da… | | | | | | |
 | phase-03-videos/TD-03 | phase | Backend | Bucket and Object Key Layout | decided | A (single private bucket; videos/{videoUuid}/… keys) | — |
 |     └─ Last revision: 2026-12-01 — Persiste as chaves de storage na linha do vídeo em vez de derivá-las do UUID… | | | | | | |
 | phase-03-videos/TD-04 | phase | Backend | Storage Endpoint Resolution for Presigned URLs (Docker vs Br… | decided | A (internal S3_ENDPOINT + S3_PUBLIC_ENDPOINT) | @aws-sdk/client-s3, @aws-sdk/s3-request-presigner |
 |     └─ Last revision: 2026-12-01 — Fixa qual endpoint assina cada URL pré-assinada (AMB-8): dois presigners… | | | | | | |
 | phase-03-videos/TD-05 | phase | Repo-wide | Local MinIO Image Source | decided | A (last official MinIO image, pinned) | — |
+|     └─ Last revision: 2026-12-01 — Define quem cria o bucket `S3_BUCKET` no ambiente local: um serviço one-shot **`st… | | | | | | |
 | phase-03-videos/TD-06 | phase | Backend | Video Worker Runtime Topology | decided | A (same codebase, separate entrypoint + own Compose container w/ ffmpeg) | — |
 | phase-03-videos/TD-07 | phase | Backend | FFmpeg Integration and Input Access | decided | A (execFile ffprobe/ffmpeg, presigned-URL input) | — |
 |     └─ Last revision: 2026-12-01 — Fixa o frame e o formato do thumbnail: frame em 10% da duração, JPEG ≤1280 px… | | | | | | |
@@ -65,7 +65,7 @@ sources_mtime:
 | phase-03-videos/TD-09 | phase | Cross-layer | Playback Format for Streaming | decided | B (single normalized MP4 H.264/AAC +faststart) | — |
 |     └─ Last revision: 2026-12-01 — Fixa os parâmetros do transcode: libx264 veryfast CRF 23, AAC 128 kbps… | | | | | | |
 | phase-03-videos/TD-10 | phase | Cross-layer | Delivery Mechanism for Streaming and Download | decided | A (short-lived presigned GET URLs; download via Content-Disposition) | @aws-sdk/s3-request-presigner |
-|     └─ Last revision: 2026-12-01 — Fixa validade e arquivo das URLs de entrega (pontos não bloqueantes, iter. 9)… | | | | | | |
+|     └─ Last revision: 2026-12-01 — Nomeia a variável de ambiente da validade das URLs de entrega: **`DELIVERY_URL_TTL_… | | | | | | |
 | phase-03-videos/TD-11 | phase | Cross-layer | Video Status Model | decided | B (orthogonal processing_status; visibility in phase 04) | — |
 |     └─ Last revision: 2026-12-01 — Define a superfície de leitura do status para o dono (AMB-9): endpoint mínimo… | | | | | | |
 | phase-03-videos/TD-12 | phase | Backend | Processing Failure and Abandoned-Upload Policy | decided | A (3 attempts exp. backoff 30s; reprocess endpoint; lifecycle abort 2d) | bullmq, @aws-sdk/client-s3 |
@@ -119,6 +119,7 @@ _Source files:_
 - 2026-12-01 — Fixa o contrato de erro dos endpoints da sessão de upload — URLs de partes, listagem de partes e complete (AMB-11), opção (a), sem reabrir a máquina de estados de TD-11: (1) vídeo que não está em `draft` (`processing`, `ready` ou `failed`) → **409** com código de domínio `VIDEO_NOT_IN_UPLOAD`; o complete faz a transição `draft → processing` com **update condicional** (só aplica se o vídeo ainda estiver em `draft`), de modo que um segundo complete concorrente recebe esse mesmo 409. (2) Upload expirado/abortado pela regra de lifecycle de 2 dias (TD-12; S3 responde `NoSuchUpload` em `ListParts` / `UploadPart` / `CompleteMultipartUpload`) → **410** com código de domínio `UPLOAD_EXPIRED`; o vídeo **permanece em `draft`** (sem nova transição nem novo `processing_error_code`) e o cliente precisa iniciar um novo upload — a limpeza dessas linhas é a tarefa diferida da AMB-6. (3) `parts[]` rejeitado pelo S3 no complete (`InvalidPart` / `InvalidPartOrder`) → **400** com código de domínio `INVALID_UPLOAD_PARTS`; o vídeo **permanece em `draft`** e o cliente pode corrigir a lista e tentar de novo. Todas as respostas seguem o envelope de erro de phase-02-auth/TD-07. _Rationale:_ as resoluções AMB-6 e AMB-10 tornaram esses estados alcançáveis; sem contrato fixo, double-complete, upload expirado e partes inválidas cairiam em 500 genérico, e manter o vídeo em `draft` preserva o conjunto fechado de transições e códigos de TD-11.
 - 2026-12-01 — Ajusta o item (2) da revisão AMB-11 (IC-5), opção (a): quando o S3 responder `NoSuchUpload` no complete (`CompleteMultipartUpload`), na listagem de partes (`ListParts`) ou na obtenção das URLs de partes, a API **relê o vídeo** antes de escolher a resposta. Se ele **não estiver mais em `draft`** (`processing`, `ready` ou `failed` — inclusive `failed` com `INVALID_SIZE` / `INVALID_CONTENT` deixado por um complete concorrente vencedor), responde **409** `VIDEO_NOT_IN_UPLOAD`, como no item (1). **Só se ainda estiver em `draft`** responde **410** `UPLOAD_EXPIRED`, e o vídeo continua em `draft`. A ordem fixa do complete (`CompleteMultipartUpload` → `HeadObject` → assinatura → update condicional → `add`, revisões IC-3 desta TD e IC-4 de TD-01) não muda. _Rationale:_ a chamada ao S3 roda antes do update condicional que arbitra a corrida, então o perdedor de um complete concorrente — ou um cliente repetindo o complete após queda de rede — recebe `NoSuchUpload` sobre um `uploadId` já consumido, e nada expirou. Reler o vídeo restaura a garantia da revisão AMB-11 (o segundo complete recebe 409) sem novo estado nem lock na máquina de estados de TD-11.
 - 2026-12-01 — Ajusta a regra da revisão IC-5 (IC-6), opção (a): diante de `NoSuchUpload` (complete, listagem de partes ou URLs de partes), a API relê o vídeo. Se ele **não estiver mais em `draft`** → **409** `VIDEO_NOT_IN_UPLOAD`. Se **ainda estiver em `draft`**, a API faz `HeadObject` na chave do original (TD-03): se o objeto **existir**, outro complete concorrente já montou o upload e ainda não aplicou o update condicional → **409** `VIDEO_NOT_IN_UPLOAD`; se **não existir** → **410** `UPLOAD_EXPIRED` e o vídeo continua em `draft`. Sem lock nem nova coluna; a ordem fixa do complete (`CompleteMultipartUpload` → `HeadObject` → assinatura → update condicional → `add`) não muda. _Rationale:_ o perdedor de um complete concorrente pode reler o vídeo enquanto o vencedor ainda está entre o `CompleteMultipartUpload` e o update condicional (`HeadObject` + leitura da assinatura), vendo `draft` e respondendo 410 — o cliente iniciaria um novo upload enquanto o vídeo vai para `processing`. Um upload expirado/abortado nunca monta o objeto, então a presença do objeto distingue "consumido por concorrente" de "expirado"; um vencedor rejeitado por `INVALID_SIZE`/`INVALID_CONTENT` já deixou o vídeo em `failed`, coberto pela releitura.
+- 2026-12-01 — Adia a configuração de CORS do bucket (o `ExposeHeaders: ETag` citado nos Cons da Option A) para a fase do frontend, junto com o uploader do navegador e a UI (AMB-1). **Nesta fase o bucket fica sem configuração de CORS**: as partes são enviadas por clientes fora do navegador (testes e2e, helper da revisão IC-1 de TD-14), que leem o `ETag` da resposta sem passar por CORS. _Rationale:_ só o JavaScript do navegador precisa que o `ETag` seja exposto via CORS, e o uploader do navegador está diferido junto com a UI. Configurar agora seria código sem consumidor e sem teste.
 
 ### phase-03-videos/TD-03
 
@@ -140,6 +141,9 @@ _Source files:_
 
 **Recommendation:** MinIO here is a **dev-only stand-in for S3** (production uses S3 itself), never internet-exposed, so a frozen but official image is the lowest-risk, zero-maintenance choice. Note in `compose.yaml` why it is pinned. Switch to B if MinIO is ever used in a shared or HML environment that needs patches.
 **Libraries:** —
+
+**Revisions:**
+- 2026-12-01 — Define quem cria o bucket `S3_BUCKET` no ambiente local: um serviço one-shot **`storage-init`** no `compose.yaml`, com a imagem oficial `amazon/aws-cli`, roda `aws s3api create-bucket` contra o MinIO (`--endpoint-url` = nome do serviço no Compose) depois que o MinIO fica `service_healthy`. Ele é idempotente: o erro `BucketAlreadyOwnedByYou` conta como sucesso. `nestjs-api` e o worker dependem dele com `condition: service_completed_successfully`. A aplicação **nunca** cria buckets: em produção o bucket é provisionado pela infraestrutura, assim como a regra de lifecycle (revisão de TD-12). Os testes continuam criando o próprio bucket de teste, como TD-14 já define. _Rationale:_ o plan-build deixou em aberto quem cria o bucket. Criar no boot exigiria permissão de administração na credencial da API e um caminho de código que nunca roda em produção, e o init no Compose mantém o setup local fora da aplicação.
 
 ### phase-03-videos/TD-06
 
@@ -176,6 +180,7 @@ _Source files:_
 **Revisions:**
 - 2026-12-01 — Fixa a matriz de acesso desta fase (AMB-2): somente o dono do canal (usuário autenticado) obtém as URLs de streaming e de download, e só quando `processing_status = ready`. Vídeo de outro canal ou inexistente → 404 (não revela existência). Vídeo do dono que não está `ready` → 409 com código de domínio `VIDEO_NOT_READY` (envelope de phase-02-auth/TD-07). Acesso anônimo/público depende de publicação e visibilidade (fases 04 e 05) e fica fora desta fase. "Streaming funcionando" é comprovado por teste de API/E2E: requisição com header `Range` na URL pré-assinada retorna `206 Partial Content`. _Rationale:_ a fase 03 não tem conceito de publicação; liberar acesso anônimo agora vazaria rascunhos.
 - 2026-12-01 — Fixa validade e arquivo das URLs de entrega (pontos não bloqueantes da validação, iteração 9): (1) as URLs pré-assinadas de streaming e de download valem **1 hora** por padrão, configurável por variável de ambiente. O S3 valida a expiração só no início de cada requisição, então um download longo já iniciado não é interrompido. Se o player ou o cliente receber 403 por expiração (inclusive numa requisição `Range` de seek feita depois do prazo), ele pede uma nova URL à API. (2) O download entrega o `playback.mp4` normalizado com `ResponseContentDisposition: attachment; filename="{slug}.mp4"` (slug do TD-08, não o título). O arquivo original não é servido nesta fase. _Rationale:_ 1 h limita a janela de compartilhamento de uma URL vazada, e a regra "re-request on 403" já prevista na Recommendation cobre a reprodução longa. O slug é ASCII seguro para o header, e o `playback.mp4` é o único arquivo garantidamente reproduzível.
+- 2026-12-01 — Nomeia a variável de ambiente da validade das URLs de entrega (item (1) da revisão anterior): **`DELIVERY_URL_TTL_SECONDS`**, inteiro positivo em segundos, padrão **`3600`**, validada no schema Joi do `ConfigModule` como as demais chaves (phase-01-configuracao-base). O mesmo valor vale para as URLs de streaming e de download e é passado como `expiresIn` ao `getSignedUrl`. _Rationale:_ a revisão anterior fixou só "configurável por env, padrão 3600". Sem um nome, o plan-build não conseguia amarrar a chave ao config, ao `.env.example` e aos testes.
 
 ### phase-03-videos/TD-11
 
