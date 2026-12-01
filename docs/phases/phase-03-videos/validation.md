@@ -2,11 +2,14 @@
 kind: phase
 name: phase-03-videos
 status: dirty
-issue_count: 0
+issue_count: 1
 sources_mtime:
-  docs/phases/phase-03-videos/context.md: "2026-12-01T16:56:55-03:00"
-  docs/decisions/technical-decisions-phase-03-videos.md: "2026-12-01T16:56:46-03:00"
+  docs/phases/phase-03-videos/context.md: "2026-12-01T16:59:02-03:00"
+  docs/decisions/technical-decisions-phase-03-videos.md: "2026-12-01T16:58:48-03:00"
 issues:
+  - id: AMB-12
+    status: open
+    summary: "Reprocess endpoint: no access/eligibility/concurrency contract beyond content failures"
   - id: AMB-11
     status: resolved
     summary: "Upload-session endpoints: no error contract (non-draft, expired upload, bad parts)"
@@ -148,7 +151,7 @@ _None._
 
 ### Ambiguities
 
-_None._
+- **AMB-12** — The reprocess endpoint (TD-12, gated by TD-11 transition (5)) has only one rule fixed: `failed` + `processing_error_code = PROCESSING_ERROR` → `failed → processing`; content failures (`INVALID_CONTENT`, `INVALID_SIZE`, `UNSUPPORTED_FORMAT`, `NO_VIDEO_STREAM`) → 409 `VIDEO_NOT_REPROCESSABLE`. Three things an implementer would have to ask about: (1) **access** — unlike streaming/download (TD-10/AMB-2), the status `GET` (TD-11/AMB-9) and the upload session (TD-02/AMB-10), no TD says reprocess is owner-only with 404 for another channel or a missing video; (2) **non-`failed` states** — the response for a video in `draft`, `processing` or `ready` is not fixed (reuse 409 `VIDEO_NOT_REPROCESSABLE`, or a distinct code); (3) **concurrency/idempotency** — two concurrent reprocess calls: is `failed → processing` a conditional update (as the complete is, per AMB-11) so the second gets 409, and how does re-enqueue interact with TD-01's `jobId` dedup (a reused per-video `jobId` from the failed run would block the new job). Also unstated: the success status code (e.g. 202). Explicit choice: (a) record a TD-12 revision fixing owner-only access with 404 (TD-10 matrix), 409 `VIDEO_NOT_REPROCESSABLE` for every non-eligible state, conditional update for `failed → processing`, a per-attempt `jobId` (or removal of the old job before re-enqueue), and 202 on success; (b) same as (a) but with a distinct domain code for non-`failed` states (e.g. `VIDEO_NOT_FAILED`); (c) other contract supplied by the user.
 
 ### Missing Decisions
 
