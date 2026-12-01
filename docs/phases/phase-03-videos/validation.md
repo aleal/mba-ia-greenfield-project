@@ -1,11 +1,11 @@
 ---
 kind: phase
 name: phase-03-videos
-status: dirty
+status: clean
 issue_count: 0
 sources_mtime:
-  docs/phases/phase-03-videos/context.md: "2026-12-01T17:16:49-03:00"
-  docs/decisions/technical-decisions-phase-03-videos.md: "2026-12-01T17:14:10-03:00"
+  docs/phases/phase-03-videos/context.md: "2026-12-01T17:22:35-03:00"
+  docs/decisions/technical-decisions-phase-03-videos.md: "2026-12-01T17:19:52-03:00"
 issues:
   - id: IC-6
     status: resolved
@@ -197,6 +197,8 @@ _None._
 ### UI Coverage Gaps
 
 _None._ _(`## UI Inventory` absent — check not applicable.)_
+
+_Non-blocking note for `/plan-build` (iteration 14, not an issue):_ the IC-6 rationale says a concurrent complete whose winner was rejected (`INVALID_SIZE` / `INVALID_CONTENT`) is "covered by the re-read", which only holds if the winner applies the conditional `draft → failed` update **before** deleting the assembled object. If it deletes first, the loser can re-read `draft`, get no object from `HeadObject`, and answer 410 `UPLOAD_EXPIRED` instead of 409. That costs little: the client gets a misleading status for a file that would be rejected anyway. When drafting the complete-rejection SI, use this order: conditional update → delete object → 422.
 
 ## Resolved Issues
 
