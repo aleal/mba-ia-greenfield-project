@@ -1,7 +1,7 @@
 ---
 scope_type: phase
 related_phases: [3]
-status: pending
+status: decided
 date: 2026-12-01
 scope_description: "Backend for video upload and processing: processing queue, resumable upload of up to 10GB straight to S3-compatible storage, bucket/key layout, video worker (ffprobe/ffmpeg), unique video URL, streaming and download delivery, and the video status lifecycle including failure handling."
 ---
@@ -46,7 +46,9 @@ _Subprojects in scope:_
 
 **Recommendation:** **Option A (BullMQ + Redis)** — this is the job-queue path NestJS documents first-party. Dedup via `jobId`, retries with backoff and stalled-job recovery come out of the box, and those are exactly the failure modes of minutes-long FFmpeg jobs. The cost is one Redis container. **Honest note:** pg-boss (B) is a strong alternative if you'd rather not add Redis. It trades official integration for transactional enqueue and zero new infra, and for a single job type at MBA scale it is a legitimate choice.
 
-**Decision:** _[pending]_
+**Decision:** A (BullMQ + Redis via `@nestjs/bullmq`)
+
+**Libraries:** @nestjs/bullmq, bullmq
 
 ---
 
@@ -77,7 +79,14 @@ _Subprojects in scope:_
 
 **Recommendation:** **Option A (presigned multipart, direct-to-storage)** — it is the only option that satisfies both requirements at once. The API never touches the bytes (no performance impact), and S3 multipart gives resume natively. Contract parameters: fixed `partSize` of 64 MiB (10GB ≈ 160 parts, well under S3's 10,000-part limit and above its 5 MiB minimum). Per-part presigned URLs are issued in batches with a short TTL (e.g. 1h) and re-requestable on resume. Completion is triggered **by the client** calling the complete endpoint. After completing, the API runs `HeadObject` and rejects the upload if the size exceeds 10GB, which closes the gap that presigned parts cannot enforce total size. tus (B) is the better choice only if the API is *meant* to sit in the data path.
 
-**Decision:** _[pending]_
+**Decision:** A (S3 multipart with presigned part URLs, direct-to-storage — the API never receives video bytes)
+
+**Libraries:** @aws-sdk/client-s3, @aws-sdk/s3-request-presigner
+
+**Revisions:**
+
+- 2026-12-01 — Fixa o dono e o payload do pré-cadastro (AMB-3): o vídeo pertence ao **Channel** (FK `channel_id` → `channels`), resolvido a partir do usuário autenticado (relação 1:1 de phase-02-auth). Campos obrigatórios no initiate: `title` (1–100 caracteres), `fileName`, `contentType` (allowlist de TD-13) e `sizeBytes` (1 byte a 10 GiB). Descrição, categoria e thumbnail customizada ficam para a fase 04. _Rationale:_ escolher o dono errado forçaria migração na fase 04 (Gerenciamento de Vídeos e Canal); o canal é a entidade dona do conteúdo.
+- 2026-12-01 — Fixa o critério mensurável de "sem impacto na performance" (AMB-5): (1) nenhum endpoint da API recebe os bytes do vídeo — o upload vai direto ao storage em partes pré-assinadas, e um teste e2e prova isso enviando as partes direto ao MinIO; (2) initiate, obtenção de URLs de partes e complete trafegam apenas metadados, com custo independente do tamanho do arquivo; (3) o limite de 10 GiB é validado no initiate (10 GiB + 1 byte → 400) e o tamanho de parte garante que 10 GiB cabem no limite de 10.000 partes do S3; (4) extração de metadados, thumbnail e normalização rodam no container do worker, nunca no processo da API. _Rationale:_ um E2E real de 10 GB é inviável em CI; o critério é estrutural e verificável com arquivos pequenos.
 
 ---
 
@@ -108,7 +117,7 @@ _Subprojects in scope:_
 
 **Recommendation:** **Option A (single private bucket, `videos/{videoUuid}/…`)** — this phase has one consumer flow, and draft and unlisted videos (phase 04) must not leak, so private-by-default with presigned reads is the safe baseline. The per-video prefix keeps deletion and cost accounting trivial. Use the internal UUID, not the public slug, in keys. Add an `AbortIncompleteMultipartUpload` lifecycle rule (see TD-12). Revisit C only if thumbnail presigning shows up as a cost in phase 07 listings.
 
-**Decision:** _[pending]_
+**Decision:** A (single private bucket; keys `videos/{videoUuid}/original`, `videos/{videoUuid}/playback.mp4`, `videos/{videoUuid}/thumbnail.jpg`)
 
 ---
 
@@ -139,7 +148,9 @@ _Subprojects in scope:_
 
 **Recommendation:** **Option A (internal + public endpoint)** — it is the only option that keeps the project's Docker networking rule intact and still yields browser-valid signatures, at the cost of one extra env key. Canonical keys: `S3_ENDPOINT`, `S3_PUBLIC_ENDPOINT`, `S3_REGION`, `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY`, `S3_BUCKET`, `S3_FORCE_PATH_STYLE` (`true` for MinIO). Library: `@aws-sdk/client-s3` + `@aws-sdk/s3-request-presigner` (production is S3, so the AWS SDK v3 is the natural client. The MinIO JS SDK would be a dev-only detour).
 
-**Decision:** _[pending]_
+**Decision:** A (internal `S3_ENDPOINT` = Compose service name + `S3_PUBLIC_ENDPOINT` for client-facing presigned URLs)
+
+**Libraries:** @aws-sdk/client-s3, @aws-sdk/s3-request-presigner
 
 ---
 
@@ -170,7 +181,7 @@ _Subprojects in scope:_
 
 **Recommendation:** **Option A (last official image, pinned)** — MinIO here is a **dev-only stand-in for S3** (production uses S3 itself), never internet-exposed, so a frozen but official image is the lowest-risk, zero-maintenance choice. Note in `compose.yaml` why it is pinned. Switch to B if MinIO is ever used in a shared or HML environment that needs patches.
 
-**Decision:** _[pending]_
+**Decision:** A (last official MinIO image, pinned, with a `compose.yaml` comment explaining the pin)
 
 ---
 
@@ -201,7 +212,7 @@ _Subprojects in scope:_
 
 **Recommendation:** **Option A (same codebase, separate entrypoint and container)** — it honours the diagram's separate worker container and the CPU isolation requirement, while keeping the `Video` entity and status enum in one place, which the API and worker must agree on byte-for-byte. Depends on TD-01 (with BullMQ the worker module registers the `@Processor`. With pg-boss it calls `boss.work()`).
 
-**Decision:** _[pending]_
+**Decision:** A (same codebase, separate entrypoint and own Compose container with ffmpeg installed)
 
 ---
 
@@ -232,7 +243,7 @@ _Subprojects in scope:_
 
 **Recommendation:** **Option A (`execFile` + presigned-URL input)** — this phase runs three well-known FFmpeg invocations (probe, thumbnail, and possibly a remux or transcode). A wrapper adds risk without real leverage, and range-based remote input avoids paying a 10GB download to read metadata and one frame. Install ffmpeg from the distro package in the worker Dockerfile (TD-06).
 
-**Decision:** _[pending]_
+**Decision:** A (`execFile` of ffprobe/ffmpeg with presigned-URL input)
 
 ---
 
@@ -263,7 +274,7 @@ _Subprojects in scope:_
 
 **Recommendation:** **Option A (random 11-char base64url slug, unique-constrained)** — it is the only option that is short, conflict-free by DB guarantee, *and* non-enumerable. The last property matters as soon as phase 04 introduces unlisted videos. Generate it when the draft row is created (TD-02) so the URL exists from the start of the upload.
 
-**Decision:** _[pending]_
+**Decision:** A (random 11-char base64url slug, DB unique constraint, regenerate and retry on collision)
 
 ---
 
@@ -294,7 +305,7 @@ _Subprojects in scope:_
 
 **Recommendation:** **Option B (single normalized MP4, remux-first)** — this is the smallest step that *reliably* meets "streaming without full download" for arbitrary uploads. Option A silently fails on common inputs, and Option C's multi-rendition pipeline is a scope jump this phase does not need. To keep the door open for HLS later without a contract break, expose playback through an API endpoint that returns a playback URL (TD-10) instead of hard-coding object URLs in the frontend.
 
-**Decision:** _[pending]_
+**Decision:** B (single normalized MP4, H.264/AAC with `+faststart`; remux when compatible, transcode otherwise)
 
 ---
 
@@ -325,7 +336,13 @@ _Subprojects in scope:_
 
 **Recommendation:** **Option A (presigned GET for both, `Content-Disposition` override for download)** — the API keeps authority over *who* may watch while storage carries the bytes, exactly as the diagram draws it. Set the playback TTL above the maximum supported duration and document the "re-request on 403" rule for the frontend player. Download serves `playback.mp4` (the playable normalized file) unless you decide to keep and serve the original (ties to TD-03/TD-12 retention).
 
-**Decision:** _[pending]_
+**Decision:** A (short-lived presigned GET URLs issued by the API; download uses the same mechanism with `Content-Disposition: attachment`; the delivered file is `playback.mp4`)
+
+**Libraries:** @aws-sdk/s3-request-presigner
+
+**Revisions:**
+
+- 2026-12-01 — Fixa a matriz de acesso desta fase (AMB-2): somente o dono do canal (usuário autenticado) obtém as URLs de streaming e de download, e só quando `processing_status = ready`. Vídeo de outro canal ou inexistente → 404 (não revela existência). Vídeo do dono que não está `ready` → 409 com código de domínio `VIDEO_NOT_READY` (envelope de phase-02-auth/TD-07). Acesso anônimo/público depende de publicação e visibilidade (fases 04 e 05) e fica fora desta fase. "Streaming funcionando" é comprovado por teste de API/E2E: requisição com header `Range` na URL pré-assinada retorna `206 Partial Content`. _Rationale:_ a fase 03 não tem conceito de publicação; liberar acesso anônimo agora vazaria rascunhos.
 
 ---
 
@@ -356,7 +373,12 @@ _Subprojects in scope:_
 
 **Recommendation:** **Option B (orthogonal `processing_status`, publication left to phase 04)** — "rascunho" in the plan is a *publication* concept, while processing/ready/error is a *file* concept. Separating them now costs one extra column and prevents phase 04 from rewriting this phase's contract. Transitions: `awaiting_upload` (row created at initiate, TD-02) → `uploaded` (complete called, job enqueued) → `processing` (worker picks up) → `ready` | `failed` (see TD-12).
 
-**Decision:** _[pending]_
+**Decision:** B (orthogonal `processing_status`; publication/visibility lives in its own column in phase 04)
+
+**Revisions:**
+
+- 2026-12-01 — Ajusta os valores do enum (mesma Option B): `processing_status ∈ { draft, processing, ready, failed }`. `draft` = vídeo pré-cadastrado no initiate, upload em andamento → `processing` = upload concluído e validado, job enfileirado ou em execução no worker → `ready` | `failed`. Não há estados `awaiting_upload` nem `uploaded` separados (substitui as transições sugeridas na Recommendation). _Rationale:_ o escopo da fase pede o ciclo rascunho → processando → pronto/erro refletido no banco; a fase 04 adiciona visibilidade/publicação em outra coluna, sem tocar neste enum.
+- 2026-12-01 — Enumera os metadados persistidos pelo worker (AMB-4), em colunas (sem blob JSON bruto): `duration_seconds` (decimal), `width`, `height`, `video_codec`, `audio_codec` (nullable), `container_format`, `bit_rate` (nullable) e `size_bytes` do arquivo enviado. _Rationale:_ sem a lista fechada, as colunas da entidade, o contrato de saída do worker e os testes de integração não podem ser especificados.
 
 ---
 
@@ -387,7 +409,9 @@ _Subprojects in scope:_
 
 **Recommendation:** **Option A (bounded retry + permanent-error short-circuit + reprocess + lifecycle cleanup)** — it separates "the world hiccupped" (retry) from "the file is bad" (fail now, tell the user), never forces a 10GB re-upload for a transient fault, and keeps storage clean of abandoned multipart parts. Suggested numbers: 3 attempts with exponential backoff starting at 30s, a lifecycle abort after 2 days, and a stale-draft cleanup after 7 days. These are tunable and can be adjusted later as a revision.
 
-**Decision:** _[pending]_
+**Decision:** A (3 attempts with exponential backoff starting at 30s; permanent errors such as invalid files fail immediately without retry; owner-triggered reprocess endpoint; bucket lifecycle aborts incomplete multipart uploads after 2 days)
+
+**Libraries:** bullmq, @aws-sdk/client-s3
 
 ---
 
@@ -418,7 +442,7 @@ _Subprojects in scope:_
 
 **Recommendation:** **Option B (declared allowlist + signature sniff at complete + ffprobe authority)** — every gate is placed at the earliest point where its information exists: honest mistakes stop at initiate with zero bytes moved, lying clients stop synchronously at complete before consuming a queue slot, and ffprobe catches whatever a signature cannot (audio-only, corrupt, zero-length). Contract values: **containers** MP4/M4V/MOV (ISO-BMFF) and WebM/MKV (Matroska); **declared MIME** `video/mp4`, `video/quicktime`, `video/webm`, `video/x-matroska` with extensions `.mp4 .m4v .mov .webm .mkv`; **size** `1 ≤ size ≤ 10 GiB` (10,737,418,240 bytes) declared at initiate and re-checked with `HeadObject` at complete (already in TD-02); **ffprobe acceptance** = `format_name` ∈ {`mov,mp4,m4a,3gp,3g2,mj2`, `matroska,webm`} AND ≥1 video stream AND `duration > 0`. Codecs are **not** restricted here, because TD-09 normalizes any decodable codec. Content rejections (at complete or in the worker) are permanent: delete the object, `processing_status = failed` with a user-safe error code, no retry and no reprocess, which is a scoped exception to TD-12's "keep the original" rule (reprocessing cannot fix a non-video). Option A is a legitimate simplification if you accept async-only rejection.
 
-**Decision:** _[pending]_
+**Decision:** B (declared allowlist `video/mp4`, `video/quicktime`, `video/webm`, `video/x-matroska` and size 1 byte–10 GiB at initiate; container signature check on the first 4 KB at complete → 422, object deleted, no job enqueued; ffprobe in the worker as final authority: allowed container, ≥1 video stream, duration > 0)
 
 ---
 
@@ -449,7 +473,7 @@ _Subprojects in scope:_
 
 **Recommendation:** **Option A (pyramid on real Compose infra + real ffmpeg + tiny committed fixtures)** — it is the only option that tests the contracts this phase actually introduces, and it extends the testing philosophy the project already follows for Postgres and Mailpit. Concrete policy: **(1) ffmpeg in the dev/test image** — add the distro `ffmpeg` package to `Dockerfile.dev` (dev-only; the production API image stays ffmpeg-free per TD-06), so a single `npm test` / `npm run test:e2e` runs the whole suite in one container. **(2) Fixtures** — committed under `nestjs-project/test/fixtures/video/`, generated once by a committed script using ffmpeg's synthetic sources (`testsrc2` + `sine`, 2 s, 320×180) so they are reproducible and license-free, total < 1 MB: `h264-aac.mp4` (non-faststart, remux path), `vp9-opus.webm` (transcode path), `audio-only.m4a` (passes the signature sniff, fails ffprobe), `image.jpg` (the "probes as video" trap), `not-video.pdf` (fails the signature sniff), `truncated.mp4` (corrupt). Committed instead of generated at test time, so outputs do not drift with the ffmpeg version and the suite does not pay the generation cost. Assertions use tolerant checks (duration ±0.1 s, width/height exact, thumbnail is a decodable JPEG) instead of byte hashes. **(3) Isolation** — a test-only bucket (e.g. `S3_BUCKET=streamtube-media-test`) created in setup and keys removed per suite; a unique BullMQ `prefix` per test run plus `queue.obliterate({ force: true })` in `beforeEach`; Postgres keeps `cleanAllTables`. **(4) No 10GB test** — "≤ 10 GiB" is covered by DTO/`HeadObject` boundary tests and a single-part upload (S3 allows the last/only part to be below 5 MiB). The full-pipeline E2E is limited to one happy path and one TD-13 rejection, to keep wall-clock low. **Follow-up (separate task, not part of this TD):** update `testing-guide-nestjs-project` (`references/external-systems.md` Object Storage → MinIO; `artifacts/future-types.md` → this recipe) once TD-14 is decided.
 
-**Decision:** _[pending]_
+**Decision:** A (pyramid on real Compose infra — Postgres, Redis, MinIO — plus real ffmpeg and tiny committed fixtures generated by script; ffmpeg installed in `Dockerfile.dev` so tests run in the container)
 
 ---
 
@@ -457,19 +481,19 @@ _Subprojects in scope:_
 
 | ID | Scope | Decision | Recommendation | Choice |
 |----|-------|----------|---------------|--------|
-| TD-01 | Backend | Processing queue technology | A — BullMQ + Redis (`@nestjs/bullmq`) | _[pending]_ |
-| TD-02 | Cross-layer | Upload protocol (10GB + resume) | A — S3 multipart with presigned part URLs, direct-to-storage | _[pending]_ |
-| TD-03 | Backend | Bucket and key layout | A — single private bucket, `videos/{videoUuid}/…` | _[pending]_ |
-| TD-04 | Backend | Storage endpoint resolution for presigning | A — internal `S3_ENDPOINT` + `S3_PUBLIC_ENDPOINT` | _[pending]_ |
-| TD-05 | Repo-wide | Local MinIO image source | A — last official image, pinned | _[pending]_ |
-| TD-06 | Backend | Video worker runtime topology | A — same codebase, separate entrypoint + container | _[pending]_ |
-| TD-07 | Backend | FFmpeg integration and input access | A — `execFile` ffprobe/ffmpeg over presigned URL | _[pending]_ |
-| TD-08 | Cross-layer | Unique public video identifier (URL slug) | A — random 11-char base64url, unique-constrained | _[pending]_ |
-| TD-09 | Cross-layer | Playback format for streaming | B — single normalized MP4, remux-first | _[pending]_ |
-| TD-10 | Cross-layer | Delivery for streaming and download | A — presigned GET + `Content-Disposition` override | _[pending]_ |
-| TD-11 | Cross-layer | Video status model | B — orthogonal `processing_status` (publication in phase 04) | _[pending]_ |
-| TD-12 | Backend | Processing failure and abandoned-upload policy | A — bounded retry + permanent-error short-circuit + reprocess + lifecycle cleanup | _[pending]_ |
-| TD-13 | Cross-layer | Upload input acceptance policy and content validation | B — declared allowlist + signature sniff at complete + ffprobe authority | _[pending]_ |
-| TD-14 | Backend | Test strategy for queue consumer, worker and FFmpeg | A — pyramid on real Compose infra + real ffmpeg + tiny committed fixtures | _[pending]_ |
+| TD-01 | Backend | Processing queue technology | A — BullMQ + Redis (`@nestjs/bullmq`) | A |
+| TD-02 | Cross-layer | Upload protocol (10GB + resume) | A — S3 multipart with presigned part URLs, direct-to-storage | A |
+| TD-03 | Backend | Bucket and key layout | A — single private bucket, `videos/{videoUuid}/…` | A |
+| TD-04 | Backend | Storage endpoint resolution for presigning | A — internal `S3_ENDPOINT` + `S3_PUBLIC_ENDPOINT` | A |
+| TD-05 | Repo-wide | Local MinIO image source | A — last official image, pinned | A |
+| TD-06 | Backend | Video worker runtime topology | A — same codebase, separate entrypoint + container | A |
+| TD-07 | Backend | FFmpeg integration and input access | A — `execFile` ffprobe/ffmpeg over presigned URL | A |
+| TD-08 | Cross-layer | Unique public video identifier (URL slug) | A — random 11-char base64url, unique-constrained | A |
+| TD-09 | Cross-layer | Playback format for streaming | B — single normalized MP4, remux-first | B |
+| TD-10 | Cross-layer | Delivery for streaming and download | A — presigned GET + `Content-Disposition` override | A |
+| TD-11 | Cross-layer | Video status model | B — orthogonal `processing_status` (publication in phase 04) | B |
+| TD-12 | Backend | Processing failure and abandoned-upload policy | A — bounded retry + permanent-error short-circuit + reprocess + lifecycle cleanup | A |
+| TD-13 | Cross-layer | Upload input acceptance policy and content validation | B — declared allowlist + signature sniff at complete + ffprobe authority | B |
+| TD-14 | Backend | Test strategy for queue consumer, worker and FFmpeg | A — pyramid on real Compose infra + real ffmpeg + tiny committed fixtures | A |
 
 **Dependencies:** TD-06 and TD-12 depend on TD-01 · TD-04 depends on TD-02/TD-03 · TD-07's remote-input approach depends on TD-03/TD-04 · TD-10 depends on TD-03, TD-08 and TD-09 · TD-12 depends on TD-11 · TD-13 depends on TD-02, TD-07, TD-11 and TD-12 (it adds a scoped exception to TD-12's keep-original rule for content rejections) · TD-14 depends on TD-01, TD-03, TD-04, TD-06, TD-07 and TD-13.
