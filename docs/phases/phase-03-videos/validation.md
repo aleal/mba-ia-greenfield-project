@@ -2,14 +2,15 @@
 kind: phase
 name: phase-03-videos
 status: dirty
-issue_count: 1
+issue_count: 0
 sources_mtime:
   docs/phases/phase-03-videos/context.md: "2026-12-01T16:56:55-03:00"
   docs/decisions/technical-decisions-phase-03-videos.md: "2026-12-01T16:56:46-03:00"
 issues:
   - id: AMB-11
-    status: open
+    status: resolved
     summary: "Upload-session endpoints: no error contract (non-draft, expired upload, bad parts)"
+    resolved_by: phase-03-videos/TD-02
   - id: AMB-10
     status: resolved
     summary: "TD-02 resume contract undefined: who tracks uploaded parts/ETags for complete"
@@ -147,7 +148,7 @@ _None._
 
 ### Ambiguities
 
-- **AMB-11** — The upload-session endpoints (part-URL issuance, list-parts, complete) have no error contract for the states the AMB-10 / AMB-6 resolutions now make reachable. (1) TD-02/AMB-10 says list-parts is "disponível só enquanto `processing_status = draft`", but no status code / domain code is fixed for calling it (or part-URLs, or complete) on a video that is `processing`/`ready`/`failed` — e.g. a double or concurrent complete. (2) TD-12/AMB-6 keeps abandoned `draft` rows while the bucket lifecycle aborts the multipart upload after 2 days, so a resumed session hits S3 `NoSuchUpload` on `ListParts` / `UploadPart` / `CompleteMultipartUpload` for a `uploadId` that no longer exists; TD-11's closed state machine allows `draft → failed` only for `INVALID_CONTENT` / `INVALID_SIZE`, so there is no legal transition or code for "upload expired". (3) Complete with client-sent `parts[{ partNumber, etag }]` that S3 rejects (`InvalidPart` / `InvalidPartOrder`) has no defined response. Explicit choice: fix the error contract as a TD-02 revision (and a TD-11 revision if a new state/code is needed) — e.g. (a) non-draft → 409 `VIDEO_NOT_IN_UPLOAD` (new domain code); expired `uploadId` → 410/409 `UPLOAD_EXPIRED`, video stays `draft` (client must start a new upload; row left for the deferred stale-draft cleanup); bad parts → 400 `INVALID_UPLOAD_PARTS`, video stays `draft`; (b) same as (a) but expired upload transitions `draft → failed` with new code `UPLOAD_EXPIRED` (non-reprocessable), extending TD-11's closed set and transition (2); (c) other.
+_None._
 
 ### Missing Decisions
 
@@ -202,3 +203,4 @@ _None._ _(`## UI Inventory` absent — check not applicable.)_
 - **MD-3** _(resolved_by phase-03-videos/TD-15)_ — Worker write path for `playback.mp4` (up to ~10 GiB, above the 5 GiB `PutObject` cap) had no TD. Closed by `/research` adding TD-15 (Worker Output Write Path — scratch disk and upload of `playback.mp4`, Backend); its pending decision is tracked as OQ-15.
 - **OQ-15** _(resolved_by phase-03-videos/TD-15)_ — TD-15 decided: A — dedicated per-container scratch volume (`WORKER_SCRATCH_DIR`) + per-job dir `{videoId}/` wiped at attempt start, in `finally` and on boot; `playback.mp4` and thumbnail uploaded via `@aws-sdk/lib-storage` `Upload` (64 MiB parts, `queueSize` 4). Libraries: `@aws-sdk/lib-storage`, `@aws-sdk/client-s3`; `library-refs.md` updated with `@aws-sdk/lib-storage`.
 - **AMB-10** _(resolved_by phase-03-videos/TD-02)_ — Option (b): owner-only list-parts endpoint, available only while the video is `draft`, backed by S3 `ListParts` on the stored `uploadId`, returning `partNumber`, `etag` and size per part — the client resumes even after closing the tab, re-uploading only missing parts with fresh presigned URLs. Complete takes the client-sent `parts[{ partNumber, etag }]` and the API calls `CompleteMultipartUpload` with that list. Recorded as a TD-02 revision.
+- **AMB-11** _(resolved_by phase-03-videos/TD-02)_ — Option (a), TD-11 state machine untouched: non-`draft` video on part-URLs / list-parts / complete → 409 `VIDEO_NOT_IN_UPLOAD`; complete does `draft → processing` via conditional update, so a concurrent second complete gets the same 409. Upload expired/aborted by the 2-day lifecycle (S3 `NoSuchUpload`) → 410 `UPLOAD_EXPIRED`, video stays `draft` (row cleanup is the AMB-6 deferred task). S3-rejected `parts[]` (`InvalidPart` / `InvalidPartOrder`) → 400 `INVALID_UPLOAD_PARTS`, video stays `draft`, client may retry. All use the phase-02-auth/TD-07 error envelope. Recorded as a TD-02 revision.
