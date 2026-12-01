@@ -1,0 +1,411 @@
+---
+scope_type: phase
+related_phases: [3]
+status: pending
+date: 2026-12-01
+scope_description: "Backend for video upload and processing: processing queue, resumable upload of up to 10GB straight to S3-compatible storage, bucket/key layout, video worker (ffprobe/ffmpeg), unique video URL, streaming and download delivery, and the video status lifecycle including failure handling."
+---
+
+# Technical Decisions — Phase 03: Upload e Processamento de Vídeos
+
+_Subprojects in scope:_
+
+- `nestjs-project/` — receives the video module (API endpoints for upload initiation, completion and delivery), the video worker (a separate process/container from the same codebase), and the new infrastructure in `compose.yaml` (object storage plus a queue backend). Every TD below covers it.
+- `next-frontend/` — the video UI (upload screen, player) is **out of scope for this phase** by explicit user decision. No TD targets it. TDs marked `Cross-layer` (TD-02, TD-08, TD-09, TD-10, TD-11) define the contract the frontend will consume in a later phase. They are decided here so the backend contract is stable before any UI is built.
+
+**Constraint inherited from the architecture (`docs/diagrams/software-arch.mermaid`), not reopened:** object storage is S3-compatible (MinIO locally in Docker, S3 in production). The TDs below decide only *how* to use it.
+
+**Inherited decisions that apply:** `@nestjs/config` + `registerAs` namespaced configs + Joi env validation (phase-01 TD-01..03). This means a new `storage.config.ts` / `queue.config.ts` and new keys in `env.validation.ts`. Also inherited: the custom domain exception filter as the error contract (phase-02 TD-07), and `@nestjs/swagger` + exported `openapi.json` (openapi-docs-nestjs TD-01/02).
+
+---
+
+## TD-01: Processing Queue Technology
+
+**Scope:** Backend
+
+**Capability:** Serviço de processamento em segundo plano (filas)
+
+**Context:** The architecture diagram leaves the queue as "TBD". The API publishes a job once an upload completes, and the worker consumes it. Jobs are **long-running** (ffprobe plus an optional remux/transcode of a file up to 10GB can take minutes) and must survive worker crashes, retry with backoff, and not be enqueued twice for the same video. The choice also adds (or avoids) a new service in `compose.yaml`.
+
+**Options:**
+
+### Option A: BullMQ + Redis (`@nestjs/bullmq`)
+- Redis-backed queue with an official Nest integration (`BullModule.forRoot/registerQueue`, `@Processor` + `WorkerHost`). Native `attempts` + exponential `backoff` (with jitter), custom `jobId` for deduplication (a job with an existing id is ignored), lock renewal plus a stalled-job checker for crashed workers, and `job.updateProgress()`.
+- **Pros:** Nest's documented queue path, so `implement` has first-party docs to follow. It covers everything this phase needs: retries, dedup by `jobId = videoId`, stalled recovery and progress reporting. Redis can later back `@nestjs/throttler` storage (phase-02 TD-08) when the API scales horizontally.
+- **Cons:** Adds Redis to the stack (a new compose service, plus a managed Redis in prod). Redis must be configured with `maxmemory-policy noeviction`, or jobs can be evicted silently. Queue state lives outside Postgres, so "enqueue job" and "update video row" are not atomic (mitigated by idempotent jobs, see TD-12).
+
+### Option B: pg-boss (PostgreSQL as the queue)
+- Job queue implemented on Postgres tables using `SKIP LOCKED`. Supports retries with backoff, expiration (`expireInSeconds`) and singleton/dedup keys.
+- **Pros:** **Zero new infrastructure**, since Postgres 17 is already in compose and prod. A job can be enqueued in the **same transaction** that updates the video row, so there is no lost-job or ghost-job window. One fewer moving part to operate.
+- **Cons:** No official Nest module (manual provider and lifecycle wiring, or a community wrapper). Recent majors moved fast (v10 changed the worker callback signature to arrays; v11 required an index rebuild; v12 needs Node ≥ 22.12, which is fine on the `node:25` image). Polling adds load to the primary DB. Long jobs need an explicit expiration tuned to the worst-case processing time.
+
+### Option C: RabbitMQ (`amqplib` / `@nestjs/microservices` RMQ transport)
+- A real message broker with ack/nack, DLX for dead-lettering, and per-message TTL.
+- **Pros:** Battle-tested broker semantics, and the language-agnostic protocol would allow a non-Node worker in the future.
+- **Cons:** The heaviest option to operate. Retry with backoff is not built in (it needs DLX + TTL plumbing). The Nest RMQ transport is RPC/event oriented rather than job oriented, so job progress, dedup and stalled detection must be built by hand. Overkill for a single job type.
+
+**Recommendation:** **Option A (BullMQ + Redis)** — this is the job-queue path NestJS documents first-party. Dedup via `jobId`, retries with backoff and stalled-job recovery come out of the box, and those are exactly the failure modes of minutes-long FFmpeg jobs. The cost is one Redis container. **Honest note:** pg-boss (B) is a strong alternative if you'd rather not add Redis. It trades official integration for transactional enqueue and zero new infra, and for a single job type at MBA scale it is a legitimate choice.
+
+**Decision:** _[pending]_
+
+---
+
+## TD-02: Upload Protocol for up to 10GB with Resume
+
+**Scope:** Cross-layer
+
+**Capability:** Upload de vídeos com suporte a arquivos de até 10GB sem impacto na performance
+
+**Context:** A 10GB upload must not tie up the API (memory, event loop, connection slots), and per the project-plan attention point it must **resume after a connection failure**. The protocol is a handshake that lives on both sides: the backend endpoints built now, and the frontend uploader built later. The video's draft row must be created when the upload *starts* (capability "Pré-cadastro automático do vídeo como rascunho ao iniciar o upload").
+
+**Options:**
+
+### Option A: S3 multipart upload with presigned part URLs (direct-to-storage)
+- `POST /videos/uploads` validates the declared size (≤ 10GB) and MIME type, creates the draft video row and calls `CreateMultipartUpload`. It returns `uploadId`, `partSize` and presigned `UploadPart` URLs. The client PUTs the parts **straight to S3/MinIO**, in parallel. To resume, the client calls `GET /videos/:id/upload/parts` (the API runs `ListParts`) and re-uploads only the missing parts. `POST /videos/:id/upload/complete` calls `CompleteMultipartUpload`, then enqueues the processing job.
+- **Pros:** **Zero video bytes pass through the API**, so the API load is a few small JSON calls per upload no matter the file size. Resume is native to S3 (parts persist server-side until completed or aborted). Parallel parts mean better throughput. Works the same way on MinIO and S3.
+- **Cons:** More client logic (chunking, parallelism, ETag bookkeeping). The bucket needs **CORS exposing `ETag`**. Presigned URLs depend on a storage host the browser can reach (see TD-04). Abandoned multipart uploads consume storage until a lifecycle rule aborts them (see TD-12). Part content is `UNSIGNED-PAYLOAD` in presigned URLs, so integrity needs per-part checksums if desired.
+
+### Option B: tus protocol via `@tus/server` + `@tus/s3-store` mounted in the API
+- The open resumable-upload protocol. The API hosts a tus endpoint, the client uses `tus-js-client`, and the server streams the chunks into S3 multipart internally.
+- **Pros:** A standardized resume protocol with a mature client library (offset negotiation, retries, pause and resume for free). Less custom handshake code on both sides. The protocol is documented, so it is easy to explain.
+- **Cons:** **All 10GB flow through the API process**. It streams, so memory stays bounded, but API bandwidth and connections scale with uploads, which directly conflicts with "sem impacto na performance". Upload state must be shared if the API runs more than one replica. It adds an Express-mounted, non-Nest handler and another protocol to learn. The S3 store does not support the tus checksum extension.
+
+### Option C: Single streaming `multipart/form-data` POST through the API
+- The API pipes the request (busboy) into `@aws-sdk/lib-storage` `Upload`, which streams to S3 multipart.
+- **Pros:** The simplest client (one form POST) and the least code.
+- **Cons:** **No resume**: a dropped connection at 9.5GB restarts from zero, which fails the attention point outright. All bytes go through the API. Long-lived requests run into proxy and load-balancer timeouts.
+
+**Recommendation:** **Option A (presigned multipart, direct-to-storage)** — it is the only option that satisfies both requirements at once. The API never touches the bytes (no performance impact), and S3 multipart gives resume natively. Contract parameters: fixed `partSize` of 64 MiB (10GB ≈ 160 parts, well under S3's 10,000-part limit and above its 5 MiB minimum). Per-part presigned URLs are issued in batches with a short TTL (e.g. 1h) and re-requestable on resume. Completion is triggered **by the client** calling the complete endpoint. After completing, the API runs `HeadObject` and rejects the upload if the size exceeds 10GB, which closes the gap that presigned parts cannot enforce total size. tus (B) is the better choice only if the API is *meant* to sit in the data path.
+
+**Decision:** _[pending]_
+
+---
+
+## TD-03: Bucket and Object Key Layout
+
+**Scope:** Backend
+
+**Capability:** Serviço de armazenamento de arquivos (vídeos e thumbnails)
+
+**Context:** The API (presign upload, delivery), the worker (read original, write derivatives) and the lifecycle and cleanup rules all address the same keys, so the layout is a contract between components. It also drives access policy (private vs public) and cost planning (the "Armazenamento" attention point).
+
+**Options:**
+
+### Option A: Single private bucket, per-video prefix
+- One bucket (e.g. `streamtube-media`) with keys `videos/{videoUuid}/original`, `videos/{videoUuid}/playback.mp4` and `videos/{videoUuid}/thumbnail.jpg`. Everything is private and every read goes through presigned GET.
+- **Pros:** One bucket to configure (CORS, lifecycle, credentials). Deleting a video is a single prefix delete. The internal UUID in the key means the public slug (TD-08) can change without moving objects. The same layout works on MinIO and S3.
+- **Cons:** Lifecycle rules must be prefix-scoped instead of bucket-scoped. Thumbnails need a presigned URL per listing item (a local HMAC computation with no network call, so cheap in practice, but it defeats CDN caching unless URLs are made stable).
+
+### Option B: Two buckets: `uploads` (raw, private) and `media` (processed)
+- Originals land in `uploads/{videoUuid}`. The worker writes derivatives to `media/videos/{videoUuid}/…`, and the original may be deleted after processing.
+- **Pros:** Clean lifecycle separation (abort incomplete multipart uploads and expire raw files bucket-wide). Lets `media` later get a different policy or CDN than raw uploads. Makes "delete original after processing" an easy cost lever.
+- **Cons:** Two buckets × (CORS + policy + env keys). A cross-bucket copy or delete step in the worker. If downloads should serve the *original*, deleting it removes that option.
+
+### Option C: Private bucket for videos plus a public-read bucket for thumbnails
+- Videos as in A. Thumbnails go in a bucket with an anonymous-read policy, served by a stable public URL.
+- **Pros:** Stable, cacheable thumbnail URLs (good for the listings in later phases and for a CDN). No presign per thumbnail.
+- **Cons:** Thumbnails of **draft and unlisted** videos become publicly fetchable by anyone who guesses or knows the key (mitigated only if keys are unguessable). Two buckets with different security postures.
+
+**Recommendation:** **Option A (single private bucket, `videos/{videoUuid}/…`)** — this phase has one consumer flow, and draft and unlisted videos (phase 04) must not leak, so private-by-default with presigned reads is the safe baseline. The per-video prefix keeps deletion and cost accounting trivial. Use the internal UUID, not the public slug, in keys. Add an `AbortIncompleteMultipartUpload` lifecycle rule (see TD-12). Revisit C only if thumbnail presigning shows up as a cost in phase 07 listings.
+
+**Decision:** _[pending]_
+
+---
+
+## TD-04: Storage Endpoint Resolution for Presigned URLs (Docker vs Browser)
+
+**Scope:** Backend
+
+**Capability:** Transversal — covers: "Serviço de armazenamento de arquivos (vídeos e thumbnails)", "Upload de vídeos com suporte a arquivos de até 10GB sem impacto na performance", "Reprodução via streaming (sem necessidade de download completo)"
+
+**Context:** The project rule is that containers reach each other by **compose service name** (`http://minio:9000`). Presigned URLs, however, are opened by the **browser**, which cannot resolve `minio`. SigV4 signs the `Host` header, so a URL signed for `minio:9000` **cannot be rewritten** to `localhost:9000` afterwards: the signature breaks. This decides the canonical set of S3 env keys, which is shared by `env.validation.ts`, `.env.example`, `compose.yaml` and the S3 client factory.
+
+**Options:**
+
+### Option A: Two endpoints, two clients (`S3_ENDPOINT` internal + `S3_PUBLIC_ENDPOINT` for presigning)
+- Server-side operations (`CreateMultipartUpload`, `ListParts`, `CompleteMultipartUpload`, `HeadObject`, worker reads and writes) use a client pointed at `http://minio:9000`. Presigning uses a second client configured with `http://localhost:9000` in dev or the S3 or CDN host in prod. Presigning is pure local computation, so the second client never needs to reach that host.
+- **Pros:** Respects the service-name rule for container-to-container traffic while producing browser-valid URLs. In prod both values simply point at S3. An explicit, testable env contract.
+- **Cons:** Two client instances and one more env key. Developers must understand why both exist (one comment in the config).
+
+### Option B: Single endpoint reachable by both (e.g. `host.docker.internal:9000`, or a hosts-file entry for `minio`)
+- Everything uses one hostname that resolves both inside containers and on the host machine.
+- **Pros:** One client, one key.
+- **Cons:** Platform-dependent (`host.docker.internal` needs `extra_hosts` on Linux, and editing the hosts file is a manual developer step). Container traffic leaves the compose network and loops through the host. Bends the project's Docker networking rule.
+
+### Option C: Reverse-proxy storage behind the API origin (e.g. a `/storage` path on a gateway)
+- A proxy (nginx or Traefik) exposes MinIO under the same origin as the API, and presigning targets that public origin.
+- **Pros:** Same origin, so no CORS. Mirrors a production CDN-in-front setup.
+- **Cons:** A new infra component just for dev parity. The proxy must preserve the `Host` header and the path exactly for signatures to validate. More moving parts than the problem warrants in this phase.
+
+**Recommendation:** **Option A (internal + public endpoint)** — it is the only option that keeps the project's Docker networking rule intact and still yields browser-valid signatures, at the cost of one extra env key. Canonical keys: `S3_ENDPOINT`, `S3_PUBLIC_ENDPOINT`, `S3_REGION`, `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY`, `S3_BUCKET`, `S3_FORCE_PATH_STYLE` (`true` for MinIO). Library: `@aws-sdk/client-s3` + `@aws-sdk/s3-request-presigner` (production is S3, so the AWS SDK v3 is the natural client. The MinIO JS SDK would be a dev-only detour).
+
+**Decision:** _[pending]_
+
+---
+
+## TD-05: Local MinIO Image Source
+
+**Scope:** Repo-wide
+
+**Capability:** Serviço de armazenamento de arquivos (vídeos e thumbnails)
+
+**Context:** The storage choice (MinIO locally) is fixed, but **in October 2025 MinIO stopped publishing free Community Edition binaries and Docker images**. The community edition is now distributed as source only, `docker pull minio/minio` no longer tracks new releases, and the `quay.io/minio/minio` mirror is frozen around the September 2025 release with sporadic undocumented hotfix tags. `compose.yaml` must still pin *some* image, and the choice affects security patching and reproducibility for every developer.
+
+**Options:**
+
+### Option A: Pin the last official image by digest (`quay.io/minio/minio:RELEASE.2025-09-…`)
+- Use the last community release published by MinIO itself, pinned to an exact tag or digest.
+- **Pros:** An official upstream artifact with no third-party trust. Zero build step. Fine for a dev-only container that never faces the internet.
+- **Cons:** Frozen: no future CVE fixes. Must be revisited if a vulnerability matters for any shared or HML environment.
+
+### Option B: Chainguard community rebuild (`cgr.dev/chainguard/minio`)
+- Chainguard rebuilds MinIO from source and publishes a free, regularly patched image.
+- **Pros:** Keeps receiving security rebuilds. Minimal, distroless-style image.
+- **Cons:** A third-party supply chain (trust Chainguard). Image layout and defaults may differ from upstream docs (entrypoint, user, no shell). The free-tier policy (e.g. `latest`-only tags) can change.
+
+### Option C: Build from source in-repo (MinIO's Dockerfile, `build:` in compose)
+- Compose builds the MinIO image from a pinned upstream commit.
+- **Pros:** Full control and provenance, and the approach MinIO itself now suggests.
+- **Cons:** A Go toolchain build on every fresh setup (slow first `docker compose up`). Maintenance burden on the team. Overkill for a dev dependency.
+
+**Recommendation:** **Option A (last official image, pinned)** — MinIO here is a **dev-only stand-in for S3** (production uses S3 itself), never internet-exposed, so a frozen but official image is the lowest-risk, zero-maintenance choice. Note in `compose.yaml` why it is pinned. Switch to B if MinIO is ever used in a shared or HML environment that needs patches.
+
+**Decision:** _[pending]_
+
+---
+
+## TD-06: Video Worker Runtime Topology
+
+**Scope:** Backend
+
+**Capability:** Transversal — covers: "Processamento automático do vídeo após upload (extração de duração e metadados)", "Geração automática de thumbnail a partir de um frame do vídeo"
+
+**Context:** The architecture defines "Video Worker (FFmpeg)" as a separate container. It needs the ffmpeg/ffprobe binaries, access to storage and the DB (the diagram says "Worker → DB: Updates"), and it must not compete with the API for CPU. The `nestjs-project` dev image (`node:25.6.0-slim`) has no ffmpeg today.
+
+**Options:**
+
+### Option A: Same codebase, second entrypoint, separate compose service
+- `src/worker.ts` bootstraps a Nest **application context** (`NestFactory.createApplicationContext(WorkerModule)`, no HTTP server) that imports the shared video entity and service plus the queue processor. Compose adds a `video-worker` service built from a worker Dockerfile that adds ffmpeg, runs `node dist/worker`, and shares the source volume in dev.
+- **Pros:** Reuses TypeORM entities, config namespaces and env validation (single source of truth for the `Video` entity and status enum). Scales independently (`deploy.replicas`). CPU isolation from the API. One `package.json`, one test setup.
+- **Cons:** The API image and worker image diverge (ffmpeg only in the worker), so two Dockerfiles. The module graph must keep HTTP-only modules (controllers, throttler, Swagger) out of the worker module.
+
+### Option B: Separate subproject (e.g. `video-worker/`) with its own package
+- An independent Node project that consumes the queue and talks to the DB and S3 itself.
+- **Pros:** The strongest isolation, an independent deploy cadence, and the freedom to use another language or runtime later.
+- **Cons:** Duplicates the `Video` entity, the status enum and the config/env schema, with drift risk across two codebases. A new subproject means new lint, test and tsconfig setup (a repo-wide cost). Premature for one job type.
+
+### Option C: In-process processor inside the API (optionally a BullMQ sandboxed processor)
+- The `@Processor` lives in the API process. Sandboxed processors fork a child process per job.
+- **Pros:** No new container, the least wiring.
+- **Cons:** FFmpeg CPU spikes land on the API host, which violates "sem impacto na performance". The API image needs ffmpeg. Sandboxed processors lose Nest DI (per the Nest docs), and the API cannot be scaled separately from processing. Contradicts the architecture diagram.
+
+**Recommendation:** **Option A (same codebase, separate entrypoint and container)** — it honours the diagram's separate worker container and the CPU isolation requirement, while keeping the `Video` entity and status enum in one place, which the API and worker must agree on byte-for-byte. Depends on TD-01 (with BullMQ the worker module registers the `@Processor`. With pg-boss it calls `boss.work()`).
+
+**Decision:** _[pending]_
+
+---
+
+## TD-07: FFmpeg Integration and Input Access
+
+**Scope:** Backend
+
+**Capability:** Transversal — covers: "Processamento automático do vídeo após upload (extração de duração e metadados)", "Geração automática de thumbnail a partir de um frame do vídeo"
+
+**Context:** Two separate questions shape the worker's performance and dependency profile. (1) **How Node invokes FFmpeg**: `fluent-ffmpeg`, the historical default, is now **deprecated on npm and unmaintained**. (2) **How FFmpeg reads a 10GB input**: downloading the whole object to local disk first, or reading it remotely.
+
+**Options:**
+
+### Option A: Direct `child_process.execFile` of ffprobe/ffmpeg, input via presigned GET URL
+- `ffprobe -v error -print_format json -show_format -show_streams <presignedUrl>` gives duration, codecs, resolution, bitrate and container. The thumbnail comes from `ffmpeg -ss <t> -i <presignedUrl> -frames:v 1 -vf scale=… thumbnail.jpg` (input seeking means HTTP range requests, so only a few MB are read). Output is parsed and validated with a small typed mapper.
+- **Pros:** No wrapper dependency. The arguments are explicit, so they are auditable and testable. `execFile` with an args array (no shell) avoids injection. **No 10GB download** for probe and thumbnail, because ffprobe and ffmpeg read only the bytes they need.
+- **Cons:** Some boilerplate (spawn, timeout, stderr capture, JSON typing). Remote reads depend on network stability between worker and storage (retries are handled by the job retry, see TD-12). Steps that read the *whole* stream (a remux or transcode, per TD-09) still stream all the bytes, though without local disk.
+
+### Option B: Direct `execFile`, input downloaded to a local temp file first
+- The worker streams the object to `/tmp` (or a volume), then runs ffprobe/ffmpeg on the local path.
+- **Pros:** Deterministic local I/O with no mid-process network failures. Simplest mental model.
+- **Cons:** Needs up to 10GB of scratch disk per concurrent job, plus the full download time even for a 2-second thumbnail. Temp-file cleanup becomes a failure mode of its own.
+
+### Option C: A maintained wrapper library (e.g. a fluent-ffmpeg successor) over the system binary
+- A typed builder API on top of the installed ffmpeg.
+- **Pros:** A more ergonomic API for complex filter graphs.
+- **Cons:** The ecosystem is in flux after fluent-ffmpeg's deprecation. The successors are young, low-adoption packages. Adds a dependency to wrap roughly three invocations that this phase needs.
+
+**Recommendation:** **Option A (`execFile` + presigned-URL input)** — this phase runs three well-known FFmpeg invocations (probe, thumbnail, and possibly a remux or transcode). A wrapper adds risk without real leverage, and range-based remote input avoids paying a 10GB download to read metadata and one frame. Install ffmpeg from the distro package in the worker Dockerfile (TD-06).
+
+**Decision:** _[pending]_
+
+---
+
+## TD-08: Unique Public Video Identifier (URL Slug)
+
+**Scope:** Cross-layer
+
+**Capability:** URL única por vídeo, sem conflito com outros vídeos
+
+**Context:** Per the attention point, each video needs a **short** URL that never conflicts with another. The identifier is a contract: it appears in API routes (`GET /videos/:slug`), in frontend routes (`/watch/:slug`, built later), and in shared links. It must also not leak information (sequential IDs reveal volume and let anyone enumerate unlisted videos, which matters for phase 04).
+
+**Options:**
+
+### Option A: Random base62 / base64url short ID (≈11 chars), DB unique constraint + retry on collision
+- Generated with `crypto.randomBytes` (e.g. 8 bytes → 11 base64url chars, 64 bits of entropy, the YouTube approach). Stored as `slug varchar unique`, separate from the UUID primary key. On a unique violation, regenerate (practically never happens).
+- **Pros:** Short, URL-safe and **non-enumerable**, so it protects unlisted videos. The uniqueness guarantee comes from the DB constraint, not probability. Decoupled from the UUID PK and from storage keys.
+- **Cons:** One more indexed column. Needs a tiny retry loop on insert. Avoid `nanoid` v5 in this CommonJS project (it is ESM-only); `node:crypto` covers it.
+
+### Option B: Use the existing UUID primary key in the URL
+- `/watch/3f2b…-…` (36 chars).
+- **Pros:** Zero extra code or columns. Unique and non-enumerable.
+- **Cons:** Not short, which fails the "URL curta" attention point. Exposes the internal PK publicly (it couples public URLs to DB identity forever).
+
+### Option C: Sqids/Hashids encoding of a sequential `bigint` sequence
+- A sequence value encoded into a short alphabet string.
+- **Pros:** Very short and deterministic, with no collisions by construction.
+- **Cons:** **Reversible obfuscation, not secrecy**: with the alphabet or a few samples the sequence can be decoded and unlisted videos enumerated. It also adds a sequence column alongside the UUID PK.
+
+**Recommendation:** **Option A (random 11-char base64url slug, unique-constrained)** — it is the only option that is short, conflict-free by DB guarantee, *and* non-enumerable. The last property matters as soon as phase 04 introduces unlisted videos. Generate it when the draft row is created (TD-02) so the URL exists from the start of the upload.
+
+**Decision:** _[pending]_
+
+---
+
+## TD-09: Playback Format for Streaming
+
+**Scope:** Cross-layer
+
+**Capability:** Reprodução via streaming (sem necessidade de download completo)
+
+**Context:** "Streaming without a full download" requires a format the browser can play progressively. Raw uploads can be anything: an MP4 with the `moov` atom at the end (which forces a near-full download before playback), MKV, MOV, HEVC or VP9. The format choice decides the worker's CPU cost and the frontend player (a native `<video>` element vs `hls.js`), hence Cross-layer.
+
+**Options:**
+
+### Option A: Serve the original file as-is via HTTP range requests
+- No transformation. The browser `<video>` element issues range requests against storage.
+- **Pros:** Zero processing cost, so this phase's worker only probes and makes the thumbnail.
+- **Cons:** Breaks on non-faststart MP4 (the browser must fetch the tail first, and on 10GB that is effectively a download) and on codecs or containers browsers do not play (MKV, HEVC in Chrome/Firefox). Playback quality depends on the uploader.
+
+### Option B: Single normalized progressive MP4 (H.264/AAC, `+faststart`), remux-first
+- The worker produces `playback.mp4`. If the input is already H.264/AAC, it runs a **remux** (`-c copy -movflags +faststart`, I/O-bound and fast). Otherwise it **transcodes** to H.264/AAC at the source resolution (capped, e.g. 1080p). Playback uses native `<video>` with range requests.
+- **Pros:** Plays everywhere with a native `<video>` element and no player library. Seeking works immediately thanks to faststart. Most phone and camera uploads take the cheap remux path. One file to store and deliver.
+- **Cons:** Transcoding 10GB of non-H.264 input is CPU-heavy (many minutes). It roughly doubles storage per video unless the original is dropped. No adaptive bitrate (one quality for everyone).
+
+### Option C: HLS adaptive bitrate (multiple renditions + segments)
+- The worker transcodes to several renditions (e.g. 360p/720p/1080p) and segments them into an `.m3u8` + `.ts`/`.m4s` set. The frontend uses `hls.js` (native on Safari).
+- **Pros:** The best UX: adaptive quality and fast start on poor networks. The industry standard for a "YouTube-like" product.
+- **Cons:** The heaviest processing by far (N transcodes per video). Many objects per video, which complicates presigned access (every segment needs a signature, or a signed cookie / CDN setup). Needs a player library on the frontend. Well beyond the literal phase capability ("extração de duração e metadados").
+
+**Recommendation:** **Option B (single normalized MP4, remux-first)** — this is the smallest step that *reliably* meets "streaming without full download" for arbitrary uploads. Option A silently fails on common inputs, and Option C's multi-rendition pipeline is a scope jump this phase does not need. To keep the door open for HLS later without a contract break, expose playback through an API endpoint that returns a playback URL (TD-10) instead of hard-coding object URLs in the frontend.
+
+**Decision:** _[pending]_
+
+---
+
+## TD-10: Delivery Mechanism for Streaming and Download
+
+**Scope:** Cross-layer
+
+**Capability:** Transversal — covers: "Reprodução via streaming (sem necessidade de download completo)", "Download do vídeo pelo usuário"
+
+**Context:** The architecture has the frontend stream **directly from object storage**, while access rules (draft vs ready now, public/unlisted in phase 04) are enforced by the API. Download must deliver the file as an attachment with a sensible filename. The mechanism defines the API response the frontend player and download button consume.
+
+**Options:**
+
+### Option A: API issues short-lived presigned GET URLs (download via `ResponseContentDisposition`)
+- `GET /videos/:slug/playback` checks status and access, then returns `{ url, expiresAt }` for `playback.mp4`. `GET /videos/:slug/download` returns (or 302-redirects to) a presigned URL with `ResponseContentDisposition: attachment; filename="<title>.mp4"`. Bytes flow storage → browser. Range requests work natively.
+- **Pros:** Access control stays in the API while bandwidth stays on storage (matches the diagram's "Frontend → Storage: Streams"). Download needs no extra copy, because S3 overrides the header per request. Works the same on MinIO and S3, and a CDN can be added later (CloudFront signed URLs) without changing the contract.
+- **Cons:** URL **expiry vs playback length**: S3 validates the signature on *every* range request, so a URL that expires mid-playback breaks seeking. Mitigate with a TTL above the maximum duration (e.g. 6h) or let the player re-fetch the URL on 403. Presigned URLs are shareable while valid.
+
+### Option B: API proxies the bytes (Range-aware streaming endpoint)
+- `GET /videos/:slug/stream` forwards `Range` to S3 `GetObject` and pipes the response.
+- **Pros:** Per-request authorization, no expiring URLs, and stable URLs.
+- **Cons:** **All video bandwidth goes through Nest**: streaming dozens of concurrent viewers saturates the API, the exact "impacto na performance" the plan warns against. Contradicts the architecture diagram.
+
+### Option C: Public-read bucket/prefix for ready videos, stable direct URLs
+- Once processed, `playback.mp4` is publicly readable, and the API returns its permanent URL.
+- **Pros:** The simplest delivery, with maximally cacheable and CDN-friendly URLs.
+- **Cons:** No access control: drafts, failed videos and (later) unlisted videos are reachable by anyone who obtains the key. Toggling visibility means changing object ACLs or moving objects. Conflicts with TD-03's private-by-default layout.
+
+**Recommendation:** **Option A (presigned GET for both, `Content-Disposition` override for download)** — the API keeps authority over *who* may watch while storage carries the bytes, exactly as the diagram draws it. Set the playback TTL above the maximum supported duration and document the "re-request on 403" rule for the frontend player. Download serves `playback.mp4` (the playable normalized file) unless you decide to keep and serve the original (ties to TD-03/TD-12 retention).
+
+**Decision:** _[pending]_
+
+---
+
+## TD-11: Video Status Model
+
+**Scope:** Cross-layer
+
+**Capability:** Transversal — covers: "Pré-cadastro automático do vídeo como rascunho ao iniciar o upload", "Processamento automático do vídeo após upload (extração de duração e metadados)"
+
+**Context:** The requested lifecycle is draft → processing → ready/error. But "rascunho" (draft) also appears in **phase 04** as the *publication* state ("Fluxo de rascunho → publicação", public/unlisted). If one field encodes both "is the file usable?" and "has the owner published it?", phase 04 has to rewrite this phase's enum and its consumers. The status is read by the API (delivery gating), the worker (transitions) and the future frontend (badges, polling), so it is a contract.
+
+**Options:**
+
+### Option A: Single linear status enum
+- `status ∈ { draft, uploading, processing, ready, failed }`, and phase 04 later adds `published`.
+- **Pros:** One column, and the simplest possible queries and UI mapping.
+- **Cons:** Mixes two independent axes. A published video cannot be re-processed without losing "published". "draft but ready" and "draft but processing" become ambiguous. Phase 04 must migrate the enum and every switch over it.
+
+### Option B: Two orthogonal fields: `processing_status` (this phase) + `publication`/`visibility` (phase 04)
+- This phase introduces `processing_status ∈ { awaiting_upload, uploaded, processing, ready, failed }` plus `processing_error` (text) and the metadata columns (duration, width, height, codecs, size). The video row is created with `awaiting_upload`, and is implicitly a "draft" by virtue of not being published. Phase 04 adds publication/visibility as a separate column and never touches this enum.
+- **Pros:** Each axis has one owner and one set of transitions (phase 03 owns processing, phase 04 owns publication), which matches the Single Responsibility principle in CLAUDE.md. Delivery gating is clear (`processing_status = ready`). No later migration of this enum.
+- **Cons:** Two fields to reason about. The UI must combine them (e.g. "Draft · Processing"). Requires agreeing now that phase 04 adds its own column.
+
+### Option C: Status column + append-only `video_status_events` history table
+- Option A or B plus an event table recording every transition with timestamp and reason.
+- **Pros:** Full audit trail (time spent processing, failure history across retries).
+- **Cons:** Extra table and writes for information this phase does not consume. BullMQ (if chosen) already keeps per-attempt failure reasons.
+
+**Recommendation:** **Option B (orthogonal `processing_status`, publication left to phase 04)** — "rascunho" in the plan is a *publication* concept, while processing/ready/error is a *file* concept. Separating them now costs one extra column and prevents phase 04 from rewriting this phase's contract. Transitions: `awaiting_upload` (row created at initiate, TD-02) → `uploaded` (complete called, job enqueued) → `processing` (worker picks up) → `ready` | `failed` (see TD-12).
+
+**Decision:** _[pending]_
+
+---
+
+## TD-12: Processing Failure and Abandoned-Upload Policy
+
+**Scope:** Backend
+
+**Capability:** Transversal — covers: "Processamento automático do vídeo após upload (extração de duração e metadados)", "Upload de vídeos com suporte a arquivos de até 10GB sem impacto na performance"
+
+**Context:** Processing can fail transiently (a storage hiccup during a remote read, a worker restart mid-transcode) or permanently (a corrupt file, no video stream, unsupported input). Uploads can also be abandoned midway, leaving multipart parts consuming storage and draft rows stuck in `awaiting_upload`. The user asked explicitly what happens when processing fails. Depends on TD-01 (retry mechanics) and TD-11 (states).
+
+**Options:**
+
+### Option A: Bounded automatic retry with permanent-error classification, then `failed` + owner re-trigger
+- The job runs with `attempts: 3` and exponential backoff. The worker classifies errors: **permanent** errors (ffprobe finds no video stream, invalid data, duration 0) fail immediately without retry (`UnrecoverableError` in BullMQ). **Transient** errors retry. On final failure, set `processing_status = failed` and store a user-safe `processing_error`, and **keep the original** in storage. The owner can call `POST /videos/:id/reprocess` (re-enqueue, same `jobId` dedup). Abandoned uploads are handled by an S3 lifecycle rule `AbortIncompleteMultipartUpload` (e.g. 2 days) plus a periodic cleanup of `awaiting_upload` rows older than N days. Every job is **idempotent**: it overwrites deterministic keys from TD-03 and transitions status conditionally.
+- **Pros:** Transient faults self-heal without user action, and corrupt files fail fast instead of burning three attempts. The user sees a clear terminal state and can retry. Storage does not leak from abandoned uploads.
+- **Cons:** Requires error classification logic and a reprocess endpoint. A scheduled cleanup job is one more moving part (it can be a repeatable job on the same queue).
+
+### Option B: Fail fast, no automatic retry
+- Any error goes straight to `failed`, and the user must re-upload.
+- **Pros:** The simplest logic.
+- **Cons:** A transient storage blip forces the user to re-upload 10GB, which is a terrible UX for the exact scenario the plan worries about.
+
+### Option C: Unbounded retry until success (dead-letter after a long window)
+- Keep retrying with capped backoff for hours or days before giving up.
+- **Pros:** Maximally tolerant of long outages.
+- **Cons:** Corrupt files loop and waste CPU on the most expensive job type. The user waits indefinitely with no terminal signal.
+
+**Recommendation:** **Option A (bounded retry + permanent-error short-circuit + reprocess + lifecycle cleanup)** — it separates "the world hiccupped" (retry) from "the file is bad" (fail now, tell the user), never forces a 10GB re-upload for a transient fault, and keeps storage clean of abandoned multipart parts. Suggested numbers: 3 attempts with exponential backoff starting at 30s, a lifecycle abort after 2 days, and a stale-draft cleanup after 7 days. These are tunable and can be adjusted later as a revision.
+
+**Decision:** _[pending]_
+
+---
+
+## Decisions Summary
+
+| ID | Scope | Decision | Recommendation | Choice |
+|----|-------|----------|---------------|--------|
+| TD-01 | Backend | Processing queue technology | A — BullMQ + Redis (`@nestjs/bullmq`) | _[pending]_ |
+| TD-02 | Cross-layer | Upload protocol (10GB + resume) | A — S3 multipart with presigned part URLs, direct-to-storage | _[pending]_ |
+| TD-03 | Backend | Bucket and key layout | A — single private bucket, `videos/{videoUuid}/…` | _[pending]_ |
+| TD-04 | Backend | Storage endpoint resolution for presigning | A — internal `S3_ENDPOINT` + `S3_PUBLIC_ENDPOINT` | _[pending]_ |
+| TD-05 | Repo-wide | Local MinIO image source | A — last official image, pinned | _[pending]_ |
+| TD-06 | Backend | Video worker runtime topology | A — same codebase, separate entrypoint + container | _[pending]_ |
+| TD-07 | Backend | FFmpeg integration and input access | A — `execFile` ffprobe/ffmpeg over presigned URL | _[pending]_ |
+| TD-08 | Cross-layer | Unique public video identifier (URL slug) | A — random 11-char base64url, unique-constrained | _[pending]_ |
+| TD-09 | Cross-layer | Playback format for streaming | B — single normalized MP4, remux-first | _[pending]_ |
+| TD-10 | Cross-layer | Delivery for streaming and download | A — presigned GET + `Content-Disposition` override | _[pending]_ |
+| TD-11 | Cross-layer | Video status model | B — orthogonal `processing_status` (publication in phase 04) | _[pending]_ |
+| TD-12 | Backend | Processing failure and abandoned-upload policy | A — bounded retry + permanent-error short-circuit + reprocess + lifecycle cleanup | _[pending]_ |
+
+**Dependencies:** TD-06 and TD-12 depend on TD-01 · TD-04 depends on TD-02/TD-03 · TD-07's remote-input approach depends on TD-03/TD-04 · TD-10 depends on TD-03, TD-08 and TD-09 · TD-12 depends on TD-11.
