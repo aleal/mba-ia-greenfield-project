@@ -129,6 +129,9 @@ _Subprojects in scope:_
 
 **Decision:** A (single private bucket; keys `videos/{videoUuid}/original`, `videos/{videoUuid}/playback.mp4`, `videos/{videoUuid}/thumbnail.jpg`)
 
+**Revisions:**
+- 2026-12-01 — Persiste as chaves de storage na linha do vídeo em vez de derivá-las do UUID no código: `original_key` (NOT NULL, gravada ao criar o rascunho com `videos/{videoUuid}/original`), `playback_key` e `thumbnail_key` (nullable, gravadas pelo worker no mesmo update condicional da transição para `ready`, com `videos/{videoUuid}/playback.mp4` e `videos/{videoUuid}/thumbnail.jpg`). O layout (bucket privado único, prefixo `videos/{videoUuid}/`) e a Option A não mudam. API (presign, `HeadObject`, entrega de TD-10) e worker (leitura do original, TD-07) passam a ler a chave da coluna. _Rationale:_ o registro do vídeo passa a dizer onde estão o arquivo e o thumbnail sem depender de convenção espalhada no código. `playback_key`/`thumbnail_key` nulos até `ready` também deixam explícito que os derivados ainda não existem.
+
 ---
 
 ## TD-04: Storage Endpoint Resolution for Presigned URLs (Docker vs Browser)
