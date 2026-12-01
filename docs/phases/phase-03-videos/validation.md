@@ -2,11 +2,14 @@
 kind: phase
 name: phase-03-videos
 status: dirty
-issue_count: 0
+issue_count: 1
 sources_mtime:
-  docs/phases/phase-03-videos/context.md: "2026-12-01T16:39:24-03:00"
-  docs/decisions/technical-decisions-phase-03-videos.md: "2026-12-01T16:37:31-03:00"
+  docs/phases/phase-03-videos/context.md: "2026-12-01T16:43:47-03:00"
+  docs/decisions/technical-decisions-phase-03-videos.md: "2026-12-01T16:41:56-03:00"
 issues:
+  - id: MD-3
+    status: open
+    summary: "Worker write path for playback.mp4 (up to ~10 GiB > PutObject 5 GiB): no TD"
   - id: IC-3
     status: resolved
     summary: "TD-02 complete-time size rejection has no transition/error code in TD-11"
@@ -136,7 +139,7 @@ _None._
 
 ### Missing Decisions
 
-_None._
+- **MD-3** — The capability "Processamento automático do vídeo após upload" (TD-09: the worker produces `playback.mp4` by remux or transcode) has no decision on **how the worker writes its output back to storage**. TD-07 only covers the *input* side (`execFile` with a range-capable presigned URL from the internal presigner). Two hard constraints make this a strategic choice, not an implementation detail: (1) `-movflags +faststart` needs a **seekable output file**, because ffmpeg rewrites the file in a second pass to move the `moov` atom. Output can't be piped to stdout, so the worker container needs **local scratch disk** about the size of the output (up to ~10 GiB, since a 10 GiB MP4 that is remuxed comes out about the same size). (2) S3/MinIO `PutObject` is capped at **5 GiB**, so uploading a `playback.mp4` larger than that needs a multipart upload. No TD names a library for it (`@aws-sdk/lib-storage` `Upload` vs. hand-rolled `CreateMultipartUpload`/`UploadPart`/`CompleteMultipartUpload` on `@aws-sdk/client-s3`). Nothing covers scratch cleanup on failure or retry (TD-12's 3 attempts), or whether the thumbnail goes through the same path. As written, a valid 6–10 GiB upload would reach `processing` and then fail on every retry, ending in `PROCESSING_ERROR`. Explicit choice: run `/research phase-03-videos` to add a TD (or record a revision of TD-07/TD-09 via `/plan-resolve`) that fixes (a) the scratch location and cleanup policy in the worker container (e.g., `os.tmpdir()`/a dedicated volume, deleted in `finally`), and (b) the output upload mechanism and its library (`@aws-sdk/lib-storage` managed multipart vs. manual multipart via `@aws-sdk/client-s3`, part size consistent with TD-02).
 
 ### Dependency Gaps
 
