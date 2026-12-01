@@ -2,14 +2,15 @@
 kind: phase
 name: phase-03-videos
 status: dirty
-issue_count: 1
+issue_count: 0
 sources_mtime:
   docs/phases/phase-03-videos/context.md: "2026-12-01T20:45:48-03:00"
   docs/decisions/technical-decisions-phase-03-videos.md: "2026-12-01T20:41:49-03:00"
 issues:
   - id: IC-10
-    status: open
+    status: resolved
     summary: "Cover-art-only file passes TD-13 \"≥1 video stream\" but IC-9 finds no non-cover stream"
+    resolved_by: phase-03-videos/TD-13, phase-03-videos/TD-11
   - id: IC-8
     status: resolved
     summary: "P-3 keeps draft on storage error after uploadId consumed → IC-6 409 dead-end"
@@ -187,7 +188,7 @@ advisories: []
 
 ### Inconsistencies
 
-- **IC-10** — The worker's ffprobe acceptance and stream selection disagree on files whose only video streams are cover art. TD-13 (Recommendation, ffprobe acceptance) says *"`format_name` ∈ {…} AND ≥1 video stream AND `duration > 0`"*, and TD-11 (AMB-7) defines `NO_VIDEO_STREAM` as *"sem stream de vídeo ou duração ≤ 0"*. Both count every video stream, including `attached_pic` ones. TD-07 (IC-9 revision) says the worker *"escolhe … o `index` absoluto do stream de vídeo (o primeiro com `disposition.attached_pic = 0`)"*. A realistic input breaks this: an `.m4a`/`.mp4` audio file with embedded album art, declared as `video/mp4`. It passes the initiate allowlist, the P-4 `ftyp` signature, `format_name` `mov,mp4,m4a,3gp,3g2,mj2`, "≥1 video stream" and `duration > 0`, but `idxVideo` is undefined. Nothing says whether that is the permanent `NO_VIDEO_STREAM` or an unhandled worker error. An unhandled error would be retried as transient, end up as `PROCESSING_ERROR`, and be reprocessable forever. Explicit choice: (a) Append revision to TD-13 and TD-11: count only streams with `disposition.attached_pic = 0`, so a file with only cover-art video streams → `NO_VIDEO_STREAM` (permanent, no retry). The TD-14 `audio-only.m4a` fixture, or a new cover-art variant, covers it. (b) Accept the cover art as the video stream (still-image "video"). This needs revisions to TD-07, TD-09 and TD-11 for the thumbnail/transcode path, and it contradicts the IC-9 rationale. (c) Something else via `/plan-resolve`.
+_None._
 
 ### Ambiguities
 
@@ -265,3 +266,5 @@ _Non-blocking notes for `/plan-build` (iteration 17, not issues):_ the PB-1…PB
 - **IC-7** _(resolved_by phase-03-videos/TD-13)_ — TD-13 extension allowlist: Recommendation listed `.m4v`, PB-10 revision omitted it. Option (b), as a TD-13 Append revision: `.m4v` removal confirmed; extension allowlist is `.mp4`, `.mov`, `.webm`, `.mkv` and the MIME allowlist stays the TD-13 Decision set (`video/mp4`, `video/quicktime`, `video/webm`, `video/x-matroska`), without `video/x-m4v`. ISO-BMFF stays accepted by the complete-time signature check and ffprobe. Rationale: allowlist tightened by policy.
 - **IC-8** _(resolved_by phase-03-videos/TD-02)_ — P-3 kept the video in `draft` after a storage error once the `uploadId` was consumed, and the IC-6 rule then answered 409 to every retry (dead-end). Option (a): the complete is now resumable. On `NoSuchUpload`, if the video is still `draft` and the original object exists, the complete continues from where it stopped (size → signature → conditional update → `add`) instead of answering 409. Storage errors in those steps stay P-3 (503, state unchanged), and the client retries. The conditional update still arbitrates concurrent completes (the loser gets 409 `VIDEO_NOT_IN_UPLOAD`). Listing parts and part URLs keep the IC-6 rule, and the TD-11 state machine is unchanged. Recorded as an Append revision of TD-02.
 - **IC-9** _(resolved_by phase-03-videos/TD-07, phase-03-videos/TD-09)_ — `-map 0:v:0` could select the cover art (`attached_pic`) while the metadata came from the real track. Option (b): the worker takes the absolute `index` of the chosen video stream (first with `attached_pic = 0`) and of the first audio stream from ffprobe, and ffmpeg maps `-map 0:{idxVideo}` plus, only if audio exists, `-map 0:{idxAudio}`. This applies to remux/transcode and to the thumbnail (video only). Recorded as Append revisions of TD-07 (P-5 rule) and TD-09 (`playback.mp4` output).
+- **IC-10** _(resolved_by phase-03-videos/TD-13, phase-03-videos/TD-11)_ — A file whose only video streams are cover art (`attached_pic`) passed the TD-13 "≥1 video stream" check, but the IC-9 selection found no non-cover stream. Option (a), as Append revisions of TD-13 and TD-11: only streams with `disposition.attached_pic = 0` count as video streams. A file with none of them → `NO_VIDEO_STREAM` (permanent, no retry, not reprocessable). Acceptance and selection now use the same rule. The TD-14 `audio-only.m4a` fixture or a cover-art variant covers it.
+- **Iteration 20 notes** _(resolved_by phase-03-videos/TD-02, clarification)_ — Both non-blocking notes are closed as TD-02 revisions. (1) Rejection order in the complete stays: conditional update `draft → failed` → `DeleteObject` → 422. This **overrides** the iteration-20 suggestion to delete before the update, so that a concurrent complete re-reading the video sees `failed` and gets 409 (IC-6). P-3 (503, state unchanged) covers storage failures before the transition. A `DeleteObject` failure after the update keeps the 422, and the object removal is best-effort and logged. (2) On the IC-8 resume path, `parts[]` stays required and validated even though it is ignored; the client resends the same list.
