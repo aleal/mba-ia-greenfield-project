@@ -2,20 +2,23 @@
 kind: phase
 name: phase-03-videos
 status: dirty
-issue_count: 3
+issue_count: 0
 sources_mtime:
   docs/phases/phase-03-videos/context.md: "2026-12-01T16:39:24-03:00"
   docs/decisions/technical-decisions-phase-03-videos.md: "2026-12-01T16:37:31-03:00"
 issues:
   - id: IC-3
-    status: open
+    status: resolved
     summary: "TD-02 complete-time size rejection has no transition/error code in TD-11"
+    resolved_by: phase-03-videos/TD-11
   - id: AMB-8
-    status: open
+    status: resolved
     summary: "Worker ffprobe/ffmpeg presigned input URL: internal or public endpoint?"
+    resolved_by: phase-03-videos/TD-04
   - id: AMB-9
-    status: open
+    status: resolved
     summary: "No read surface for owner to observe processing_status / error code"
+    resolved_by: phase-03-videos/TD-11
   - id: IC-1
     status: resolved
     summary: "In-container E2E can't reach presigned URLs signed for S3_PUBLIC_ENDPOINT"
@@ -125,12 +128,11 @@ advisories: []
 
 ### Inconsistencies
 
-- **IC-3** — TD-02 says that after completing, "the API runs `HeadObject` and rejects the upload if the size exceeds 10GB", and TD-13 repeats that the size is "re-checked with `HeadObject` at complete". But TD-11's closed state machine (revision IC-2) lists only one complete-time rejection: "(2) `draft → failed` — rejeição no complete por TD-13 (assinatura não bate)". It also says "Qualquer outra transição é inválida". The closed `processing_error_code` set (revision AMB-7) has no code for size: `INVALID_CONTENT` is defined only as "assinatura do container não bate". So the size rejection has no legal transition, no error code, no HTTP status and no cleanup rule. Presigned part PUTs do not cap part length, so the case can happen. A related gap: should the actual size be checked against the declared `sizeBytes`, and which of the two does the `size_bytes` column store? Explicit choice: (a) extend TD-11 transition (2) to cover the size rejection and add a code (e.g. `FILE_TOO_LARGE`, or `SIZE_MISMATCH` if actual ≠ declared is also rejected), with the HTTP status, deleting the object and enqueueing no job, as with the signature rejection; (b) reuse `INVALID_CONTENT` by widening its definition in TD-11 to "the uploaded object fails a complete-time check (signature or size)"; (c) reject with no state change: the row stays `draft`, the multipart object is deleted, the client gets a 4xx and may start a new upload. Record the chosen option as a revision of TD-11 (and of TD-02 if the declared-vs-actual rule changes).
+_None._
 
 ### Ambiguities
 
-- **AMB-8** — TD-07 decides "`execFile` of ffprobe/ffmpeg with presigned-URL input", and the worker runs in its own Compose container (TD-06). TD-04 splits endpoints into "internal `S3_ENDPOINT` = Compose service name + `S3_PUBLIC_ENDPOINT` for client-facing presigned URLs". The IC-1 revision of TD-14 handles only the *test* side: a helper re-targets API-issued URLs while keeping the `Host` header. Nothing says which endpoint signs the URLs the **worker** hands to ffprobe/ffmpeg at runtime. If the worker reuses the API's presigner (public endpoint, e.g. `http://localhost:9000` in dev), ffmpeg inside the container cannot reach it. That is exactly the Docker-networking failure the project CLAUDE.md forbids, and ffmpeg cannot easily apply TD-14's Host-preserving trick. Explicit choice: (a) server-internal consumers (the worker's ffprobe/ffmpeg input) presign against `S3_ENDPOINT` through a second presigner/client configured with the internal endpoint, and only client-facing URLs use `S3_PUBLIC_ENDPOINT`; (b) the worker skips presigning and streams the object through the SDK into ffmpeg's stdin (`pipe:0`). That loses range-based seeking for the thumbnail and moov-at-end probing, which conflicts with TD-07's rationale. Record as a revision of TD-04 or TD-07.
-- **AMB-9** — The AMB-7 revision of TD-11 adds `processing_error_code` because otherwise "o dono não sabe por que o vídeo falhou", and the TD-10 revision returns 409 `VIDEO_NOT_READY` while processing runs. But no TD defines how the owner (or the future frontend) **reads** a video's `processing_status`, `processing_error_code`, slug and extracted metadata. The decided API surface covers initiate, part URLs, complete, stream URL, download URL and reprocess (TD-02, TD-10, TD-12). It has no status or detail read, so after `complete` a client cannot tell "still processing" from "failed with `NO_VIDEO_STREAM`". The boundary with phase 04 (Gerenciamento de Vídeos e Canal, which naturally owns listing and detail) is also unclear. Explicit choice: (a) phase 03 ships a minimal owner-only `GET` detail endpoint by id or slug, returning `processing_status`, `processing_error_code`, slug, title and metadata (404 for another channel, matching TD-10's matrix), and phase 04 extends it; (b) the `complete` and `reprocess` responses plus the 409 body of the stream/download endpoints carry the status and error code, with no dedicated read endpoint until phase 04; (c) defer all status visibility to phase 04 and accept that phase 03 E2E tests assert status only through the DB. Record as a revision of TD-11 or TD-10.
+_None._
 
 ### Missing Decisions
 
@@ -179,3 +181,6 @@ _None._ _(`## UI Inventory` absent — check not applicable.)_
 - **IC-2** _(resolved_by phase-03-videos/TD-11)_ — TD-11 state machine completed: `draft → processing` (complete + valid signature, job enqueued); `draft → failed` (TD-13 complete-time rejection, object deleted, no job); `processing → ready`; `processing → failed` (permanent ffprobe error per TD-13, or transient retries exhausted per TD-12); `failed → processing` only via TD-12 reprocess and only when `processing_error_code = PROCESSING_ERROR`; content failures → 409 `VIDEO_NOT_REPROCESSABLE`. Any other transition is invalid. Recorded as a TD-11 revision.
 - **AMB-6** _(resolved_by phase-03-videos/TD-12)_ — Stale-draft row cleanup explicitly deferred out of phase 03. Only the bucket lifecycle rule (abort incomplete multipart after 2 days) ships here; abandoned `draft` rows and slugs remain; the row-cleanup job goes to the backlog as a separate task. Recorded as a TD-12 revision.
 - **AMB-7** _(resolved_by phase-03-videos/TD-11)_ — Added `processing_error_code` (varchar, nullable, set only in `failed`) with closed set `INVALID_CONTENT`, `UNSUPPORTED_FORMAT`, `NO_VIDEO_STREAM` (permanent) and `PROCESSING_ERROR` (transient retries exhausted — the only reprocessable one). Technical details go to the worker log only, never to the API. Recorded as a TD-11 revision.
+- **IC-3** _(resolved_by phase-03-videos/TD-11)_ — TD-02 complete-time size rejection had no transition/error code in TD-11. New code `INVALID_SIZE` added to the closed `processing_error_code` set: at complete, `HeadObject` of the assembled object; actual size > 10 GiB or ≠ declared `sizeBytes` → `draft → failed` with `INVALID_SIZE`, object deleted, no job enqueued, 422 with the matching domain code (same handling as `INVALID_CONTENT`). Not reprocessable. `size_bytes` stores the actual `HeadObject` size. Transition (2) `draft → failed` now covers `INVALID_CONTENT` and `INVALID_SIZE`. Recorded as revisions of TD-11 and TD-02.
+- **AMB-8** _(resolved_by phase-03-videos/TD-04)_ — Option (a): two presigners. One configured with `S3_PUBLIC_ENDPOINT`, used only for client-facing URLs (upload parts, streaming, download); one configured with `S3_ENDPOINT` (Compose service name), used by the worker so ffprobe/ffmpeg read the video through an internal presigned URL (range seeking kept, no `pipe:0`). Recorded as revisions of TD-04 and TD-07.
+- **AMB-9** _(resolved_by phase-03-videos/TD-11)_ — Option (a): minimal owner-only `GET` of the video by its unique identifier (TD-08 slug), returning `id`, `slug`, `title`, `processingStatus`, `processingErrorCode` (when `failed`), the extracted metadata (TD-11/AMB-4, when `ready`) and created/updated timestamps. Non-owner or missing → 404. No listing in this phase; phase 04 extends the resource. Recorded as a TD-11 revision.
