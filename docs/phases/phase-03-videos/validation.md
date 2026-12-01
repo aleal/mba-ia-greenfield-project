@@ -2,11 +2,14 @@
 kind: phase
 name: phase-03-videos
 status: dirty
-issue_count: 0
+issue_count: 1
 sources_mtime:
-  docs/phases/phase-03-videos/context.md: "2026-12-01T16:54:34-03:00"
-  docs/decisions/technical-decisions-phase-03-videos.md: "2026-12-01T16:52:33-03:00"
+  docs/phases/phase-03-videos/context.md: "2026-12-01T16:56:55-03:00"
+  docs/decisions/technical-decisions-phase-03-videos.md: "2026-12-01T16:56:46-03:00"
 issues:
+  - id: AMB-11
+    status: open
+    summary: "Upload-session endpoints: no error contract (non-draft, expired upload, bad parts)"
   - id: AMB-10
     status: resolved
     summary: "TD-02 resume contract undefined: who tracks uploaded parts/ETags for complete"
@@ -144,7 +147,7 @@ _None._
 
 ### Ambiguities
 
-_None._
+- **AMB-11** — The upload-session endpoints (part-URL issuance, list-parts, complete) have no error contract for the states the AMB-10 / AMB-6 resolutions now make reachable. (1) TD-02/AMB-10 says list-parts is "disponível só enquanto `processing_status = draft`", but no status code / domain code is fixed for calling it (or part-URLs, or complete) on a video that is `processing`/`ready`/`failed` — e.g. a double or concurrent complete. (2) TD-12/AMB-6 keeps abandoned `draft` rows while the bucket lifecycle aborts the multipart upload after 2 days, so a resumed session hits S3 `NoSuchUpload` on `ListParts` / `UploadPart` / `CompleteMultipartUpload` for a `uploadId` that no longer exists; TD-11's closed state machine allows `draft → failed` only for `INVALID_CONTENT` / `INVALID_SIZE`, so there is no legal transition or code for "upload expired". (3) Complete with client-sent `parts[{ partNumber, etag }]` that S3 rejects (`InvalidPart` / `InvalidPartOrder`) has no defined response. Explicit choice: fix the error contract as a TD-02 revision (and a TD-11 revision if a new state/code is needed) — e.g. (a) non-draft → 409 `VIDEO_NOT_IN_UPLOAD` (new domain code); expired `uploadId` → 410/409 `UPLOAD_EXPIRED`, video stays `draft` (client must start a new upload; row left for the deferred stale-draft cleanup); bad parts → 400 `INVALID_UPLOAD_PARTS`, video stays `draft`; (b) same as (a) but expired upload transitions `draft → failed` with new code `UPLOAD_EXPIRED` (non-reprocessable), extending TD-11's closed set and transition (2); (c) other.
 
 ### Missing Decisions
 
