@@ -2,17 +2,19 @@
 kind: phase
 name: phase-03-videos
 status: dirty
-issue_count: 2
+issue_count: 0
 sources_mtime:
   docs/phases/phase-03-videos/context.md: "2026-12-01T17:16:49-03:00"
   docs/decisions/technical-decisions-phase-03-videos.md: "2026-12-01T17:14:10-03:00"
 issues:
   - id: IC-6
-    status: open
+    status: resolved
     summary: "Concurrent complete loser re-reads draft before winner commits → 410, not 409"
+    resolved_by: phase-03-videos/TD-02
   - id: AMB-15
-    status: open
+    status: resolved
     summary: "Scratch dir identity when two jobs of the same video run at once (ghost/stall)"
+    resolved_by: phase-03-videos/TD-15
   - id: IC-5
     status: resolved
     summary: "Concurrent/repeated complete hits NoSuchUpload → 410 instead of the promised 409"
@@ -170,11 +172,11 @@ advisories: []
 
 ### Inconsistencies
 
-- **IC-6** — TD-02's IC-5 revision claims to "restaurar a garantia da revisão AMB-11 (o segundo complete recebe 409)", but the fixed complete order it keeps unchanged (`CompleteMultipartUpload` → `HeadObject` → assinatura → update condicional → `add`) leaves a window it does not close: while the **winner** is still between its `CompleteMultipartUpload` and its conditional `draft → processing` (running `HeadObject` and the 4 KB signature read), a concurrent **loser** gets `NoSuchUpload`, re-reads the video, still sees `draft`, and answers **410 `UPLOAD_EXPIRED`** — telling the client to start a new upload while the winner moves the same video to `processing`. A double-click or a fast client retry lands exactly in this window, so the "second complete gets 409" guarantee and the "only an expired upload gets 410" meaning of TD-02 AMB-11 item (2) contradict the ordering. Explicit choice: (a) on `NoSuchUpload` with the video still in `draft`, also `HeadObject` the TD-03 target key — object present means a concurrent complete consumed the `uploadId` → 409 `VIDEO_NOT_IN_UPLOAD`; object absent → 410 (an expired/aborted upload never assembles an object; a winner rejected with `INVALID_SIZE`/`INVALID_CONTENT` already left the video in `failed`, so the re-read covers it); (b) serialize completes per video before touching S3 (e.g. `SELECT … FOR UPDATE` on the video row held across the S3 call, or a short claim column), so the loser waits and then sees a non-`draft` state; (c) accept the window as a documented residual risk and state in the TD-02 contract that a client receiving 410 must `GET` the video (TD-11 AMB-9) before re-initiating. Record as a TD-02 revision.
+_None._
 
 ### Ambiguities
 
-- **AMB-15** — TD-15 decides a "per-job dir wiped" under `WORKER_SCRATCH_DIR`, and the TD-15 AMB-14 revision guards the job only **at start** ("antes de limpar o diretório de scratch") and **at the final conditional transition**; context.md never says what the per-job dir is keyed by (the OQ-15 resolution record names it `{videoId}/`). Two jobs of the **same video** can still run at the same time: (1) a "fantasma" job picked up **before** the IC-4/AMB-13 compensation runs passes the start guard (`processing`, `processing_attempt = n`), keeps transcoding after the compensation moves the video to `failed`, and the user's reprocess then starts job `n + 1`; (2) BullMQ stalled-job recovery re-delivers a long transcode (same `jobId`, same `n`) while the first holder is still running. If the dir is `{videoId}/`, job `n + 1` wipes and overwrites job `n`'s in-flight files (two ffmpeg processes writing the same `playback.mp4`), and the surviving job can upload a corrupted output and then legitimately set `ready`. Explicit choice: (a) key the per-job dir by `jobId` (`{videoId}-{n}/`) and wipe only that dir at start/`finally` (boot still wipes the whole scratch volume) — covers case (1); case (2) is covered by setting the BullMQ worker `lockDuration`/lock renewal above the longest expected step and documenting it; (b) also key it by a per-execution token (e.g. `{jobId}-{token}`) so even a stalled re-delivery of the same job never shares a dir; (c) keep `{videoId}/` and accept the race as a documented residual risk. Record as a TD-15 revision.
+_None._
 
 ### Missing Decisions
 
@@ -235,3 +237,5 @@ _None._ _(`## UI Inventory` absent — check not applicable.)_
 - **IC-4** _(resolved_by phase-03-videos/TD-01)_ — Option (b), as a TD-01 revision adjusting AMB-13: on complete, if the BullMQ `add` fails after `CompleteMultipartUpload` and the conditional `draft → processing`, the compensating conditional update moves the video to `failed` with `processing_error_code = PROCESSING_ERROR` (TD-11 transition (4), already legal) instead of back to `draft`; the response stays 503 `QUEUE_UNAVAILABLE`. The assembled object stays in storage and the client recovers through the TD-12 reprocess endpoint (which has its own enqueue compensation), so no re-upload is needed; a repeated complete gets 409 `VIDEO_NOT_IN_UPLOAD` (TD-02/AMB-11). Reprocess-side compensation unchanged.
 - **IC-5** _(resolved_by phase-03-videos/TD-02)_ — Option (a), as a TD-02 revision adjusting item (2) of the AMB-11 revision: when S3 answers `NoSuchUpload` on complete, list-parts or part URLs, the API re-reads the video. If it is no longer `draft`, the response is 409 `VIDEO_NOT_IN_UPLOAD`; only if it is still `draft` the response is 410 `UPLOAD_EXPIRED` and the video stays in `draft`. The fixed complete order (`CompleteMultipartUpload` → `HeadObject` → signature → conditional update → `add`) is unchanged.
 - **AMB-14** _(resolved_by phase-03-videos/TD-12, phase-03-videos/TD-15)_ — Option (b), as revisions to TD-12 and TD-15: the video stores `processing_attempt`, incremented in the same conditional update that moves it to `processing` (complete, `n = 1`, and reprocess); the job carries `n` and its `jobId` is `{videoId}-{n}` on both paths (TD-12 AMB-12 separator `-`, since BullMQ forbids `:` in custom job IDs). At job start the worker re-reads the video and completes the job as a no-op success, without writing, if the video is not in `processing` or `processing_attempt ≠ n`. Final transitions `→ ready` / `→ failed` are conditional on `processing` + same `processing_attempt`; 0 rows affected → result discarded and only logged. Also recorded as a TD-12 revision (user request, not a validation issue): MinIO does not support the `AbortIncompleteMultipartUpload` lifecycle action (MinIO docs, S3 API compatibility); locally MinIO uses `MINIO_API_STALE_UPLOADS_EXPIRY=48h` (cleanup interval default 6h), and the 2-day lifecycle rule stays for S3 in production.
+- **IC-6** _(resolved_by phase-03-videos/TD-02)_ — Option (a), as a TD-02 revision adjusting the IC-5 rule, no lock: on `NoSuchUpload` (complete, list-parts or part URLs) the API re-reads the video; not `draft` → 409 `VIDEO_NOT_IN_UPLOAD`. Still `draft` → `HeadObject` on the TD-03 original key: object present (a concurrent complete already assembled the upload but has not yet applied its conditional update) → 409 `VIDEO_NOT_IN_UPLOAD`; absent → 410 `UPLOAD_EXPIRED`, video stays `draft`. Complete order unchanged.
+- **AMB-15** _(resolved_by phase-03-videos/TD-15)_ — Option (a), as a TD-15 revision replacing the `{videoId}/` of the Decision: each job's scratch dir is named by the job ID, `{videoId}-{n}/` under `WORKER_SCRATCH_DIR`, created at job start (after the AMB-14 start guard) and removed in `finally`; boot still wipes the whole scratch volume. Stalled jobs: ffmpeg/ffprobe run via async `execFile`, so the event loop is not blocked and BullMQ auto-renews the job lock (`lockRenewTime` = half of `lockDuration`) during long transcodes; worker uses the default `lockDuration` (30 s) with `maxStalledCount: 1` (BullMQ default, set explicitly), so only a worker that actually died gets its job re-delivered; the AMB-14 attempt check plus the per-job dir prevent cross-writes. The `stalled` event is logged. Also recorded as a TD-12 revision (user request, closing the point validation left for plan-build): the 2-day `AbortIncompleteMultipartUpload` lifecycle rule on the production S3 bucket is an infrastructure responsibility (configured outside the app, documented in CLAUDE.md/README); the app applies no lifecycle rules at boot. Locally, `MINIO_API_STALE_UPLOADS_EXPIRY=48h` stays.
