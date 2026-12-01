@@ -2,11 +2,23 @@
 kind: phase
 name: phase-03-videos
 status: dirty
-issue_count: 0
+issue_count: 4
 sources_mtime:
-  docs/phases/phase-03-videos/context.md: "2026-12-01T16:29:26-03:00"
-  docs/decisions/technical-decisions-phase-03-videos.md: "2026-12-01T16:26:48-03:00"
+  docs/phases/phase-03-videos/context.md: "2026-12-01T16:34:30-03:00"
+  docs/decisions/technical-decisions-phase-03-videos.md: "2026-12-01T16:32:16-03:00"
 issues:
+  - id: IC-1
+    status: open
+    summary: "In-container E2E can't reach presigned URLs signed for S3_PUBLIC_ENDPOINT"
+  - id: IC-2
+    status: open
+    summary: "TD-11 state machine omits draft→failed (TD-13) and failed→processing (TD-12)"
+  - id: AMB-6
+    status: open
+    summary: "TD-12 stale-draft cleanup (7 days): in phase scope or not, and by what mechanism"
+  - id: AMB-7
+    status: open
+    summary: "Failure reason not persisted: no column/code catalog for TD-13/TD-12 failures"
   - id: AMB-1
     status: resolved
     summary: "Subproject boundary unclear: is next-frontend (uploader/player) in phase 03?"
@@ -100,11 +112,13 @@ advisories: []
 
 ### Inconsistencies
 
-_None._
+- **IC-1** — TD-04 issues client-facing presigned URLs against `S3_PUBLIC_ENDPOINT` (host-reachable, e.g. `http://localhost:9000`), while TD-14 says "ffmpeg installed in `Dockerfile.dev` so tests run in the container" and the TD-02 revision (AMB-5) requires "um teste e2e prova isso enviando as partes direto ao MinIO", and the TD-10 revision (AMB-2) requires "requisição com header `Range` na URL pré-assinada retorna `206 Partial Content`". Those E2E tests run *inside* the Compose network, where the public host doesn't resolve to MinIO, and SigV4 signs the `Host` header, so the test can't just rewrite the URL to `minio:9000`. As written, the two E2E proofs that close AMB-2 and AMB-5 can't pass. Explicit choice: (a) in the test env, set `S3_PUBLIC_ENDPOINT` equal to the internal endpoint (`http://minio:9000`). Simple, but the test no longer exercises the internal/public split. (b) Make one hostname resolve to MinIO both on the host and inside the network (for example `S3_PUBLIC_ENDPOINT=http://minio:9000` plus a host `/etc/hosts` entry, or a Compose network alias). (c) Have the test sign with a dedicated presigner bound to the internal endpoint and accept that the public-endpoint wiring is covered only by a unit test. Record the choice as a TD-04 or TD-14 revision.
+- **IC-2** — The TD-11 revision fixes the lifecycle as "`draft` → `processing` → `ready` | `failed`". That list leaves out two transitions that other decided TDs require: (1) TD-13 rejects content at **complete** ("→ 422, object deleted, no job enqueued") and sets `processing_status = failed` while the row is still `draft`, so `draft → failed` is needed. (2) TD-12's "owner-triggered reprocess endpoint" needs `failed → processing`, which TD-13 forbids for content rejections ("no retry and no reprocess"). The reprocess guard therefore has to tell transient failures from permanent ones (see AMB-7). Explicit choice: append a TD-11 revision listing the full set of allowed transitions, including `draft → failed` (complete-time rejection) and `failed → processing` (reprocess, permanent failures excluded), plus the domain error the reprocess endpoint returns when it refuses.
 
 ### Ambiguities
 
-_None._
+- **AMB-6** — TD-12's Recommendation proposes "a stale-draft cleanup after 7 days", but the decided option text only lists "bucket lifecycle aborts incomplete multipart uploads after 2 days". After the 2-day abort, a video stuck in `draft` has no storage parts left yet keeps its row and slug forever, unless a cleanup exists. An implementer would have to ask: is row cleanup in scope for phase 03? If it is, what runs it (a BullMQ repeatable job in the worker, a cron in the API, or something else), what does it do (delete the row or mark it `failed`), and what threshold applies (7 days)? Explicit choice: append a TD-12 revision that either brings the cleanup into scope with its mechanism and threshold, or defers it explicitly. If it is deferred, name the phase that owns it.
+- **AMB-7** — TD-13 requires `processing_status = failed` "with a user-safe error code", and TD-12 separates permanent failures from transient ones that exhausted their retries. However, the closed column list in the TD-11 revision (AMB-4) has no failure-reason column, and no TD lists the error codes. Without them, the entity can't be specified, the reprocess guard from IC-2 can't decide eligibility, and the owner can't tell why a video failed. Explicit choice: append a TD-11 (or TD-13) revision that adds the column (for example a nullable `failure_code`) and the closed code catalog (for example `INVALID_CONTAINER`, `NO_VIDEO_STREAM`, `CORRUPT_FILE`, `SIZE_MISMATCH`, `PROCESSING_ERROR`), marking each code as permanent or retryable.
 
 ### Missing Decisions
 
