@@ -4,8 +4,8 @@ name: phase-03-videos
 status: clean
 issue_count: 0
 sources_mtime:
-  docs/phases/phase-03-videos/context.md: "2026-12-01T17:22:35-03:00"
-  docs/decisions/technical-decisions-phase-03-videos.md: "2026-12-01T17:19:52-03:00"
+  docs/phases/phase-03-videos/context.md: "2026-12-01T17:36:29-03:00"
+  docs/decisions/technical-decisions-phase-03-videos.md: "2026-12-01T17:29:34-03:00"
 issues:
   - id: IC-6
     status: resolved
@@ -198,7 +198,9 @@ _None._
 
 _None._ _(`## UI Inventory` absent — check not applicable.)_
 
-_Non-blocking note for `/plan-build` (iteration 14, not an issue):_ the IC-6 rationale says a concurrent complete whose winner was rejected (`INVALID_SIZE` / `INVALID_CONTENT`) is "covered by the re-read", which only holds if the winner applies the conditional `draft → failed` update **before** deleting the assembled object. If it deletes first, the loser can re-read `draft`, get no object from `HeadObject`, and answer 410 `UPLOAD_EXPIRED` instead of 409. That costs little: the client gets a misleading status for a file that would be rejected anyway. When drafting the complete-rejection SI, use this order: conditional update → delete object → 422.
+_Non-blocking note for `/plan-build` (iteration 14, not an issue):_ the IC-6 rationale says a concurrent complete whose winner was rejected (`INVALID_SIZE` / `INVALID_CONTENT`) is "covered by the re-read", which only holds if the winner applies the conditional `draft → failed` update **before** deleting the assembled object. If it deletes first, the loser can re-read `draft`, get no object from `HeadObject`, and answer 410 `UPLOAD_EXPIRED` instead of 409. That costs little: the client gets a misleading status for a file that would be rejected anyway. When drafting the complete-rejection SI, use this order: conditional update → delete object → 422. With the TD-03 revision, both the `HeadObject` and the delete use the `original_key` column.
+
+_Non-blocking note for `/plan-build` (iteration 15, not an issue):_ the TD-03 revision makes `original_key` NOT NULL and fills it with `videos/{videoUuid}/original` when the draft row is created. So the video UUID must exist **before** the insert. Generate it in the application (e.g. `crypto.randomUUID()`) instead of relying on a DB default, and reuse it across the TD-08 slug-collision retry loop. Check the rest of the revision against the other TDs: TD-02 (IC-6 `HeadObject` probe), TD-07 (worker input), TD-10 (delivery) and TD-15 (deterministic output keys, overwritten on retry) now read keys from the columns. `playback_key` / `thumbnail_key` are written in the same conditional `processing → ready` update that TD-15/AMB-14 guards by `processing_attempt`. So a ghost job cannot set them. No contradiction found.
 
 ## Resolved Issues
 
