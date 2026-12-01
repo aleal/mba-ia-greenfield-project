@@ -2,14 +2,15 @@
 kind: phase
 name: phase-03-videos
 status: dirty
-issue_count: 1
+issue_count: 0
 sources_mtime:
   docs/phases/phase-03-videos/context.md: "2026-12-01T17:08:19-03:00"
   docs/decisions/technical-decisions-phase-03-videos.md: "2026-12-01T17:06:07-03:00"
 issues:
   - id: IC-4
-    status: open
+    status: resolved
     summary: "Complete retry after 503 QUEUE_UNAVAILABLE hits consumed uploadId → 410 re-upload"
+    resolved_by: phase-03-videos/TD-01
   - id: AMB-13
     status: resolved
     summary: "Enqueue failure after draft/failed→processing leaves video stuck in processing"
@@ -155,7 +156,7 @@ advisories: []
 
 ### Inconsistencies
 
-- **IC-4** — The AMB-13 compensation on complete is not actually retryable. TD-01 (revision AMB-13) says: on `add` failure after `draft → processing`, compensate `processing → draft` and answer **503 `QUEUE_UNAVAILABLE`** "para o cliente tentar de novo". But by that point the complete flow (TD-02 revisions IC-3/AMB-10) has already run `CompleteMultipartUpload` — the `uploadId` is consumed and the object is assembled at its final key. A retried complete on the now-`draft` video calls `CompleteMultipartUpload` / `ListParts` again on that `uploadId`, S3/MinIO answer `NoSuchUpload`, and TD-02 (revision AMB-11, item 2) maps that to **410 `UPLOAD_EXPIRED`** → "o cliente precisa iniciar um novo upload". Net effect: a transient Redis outage forces a full re-upload (up to 10 GiB), which contradicts TD-12's Recommendation ("never forces a 10GB re-upload for a transient fault"). It also orphans the assembled object, which the 2-day `AbortIncompleteMultipartUpload` rule (TD-12/AMB-6) never touches because it is no longer an incomplete multipart upload. Explicit choice: (a) **make complete idempotent past the S3 step.** On complete for a `draft` video, if the assembled object already exists (`HeadObject` at the TD-03 key succeeds, or a persisted "upload assembled" marker is set), skip `CompleteMultipartUpload` and go straight to the size/signature checks, the conditional `draft → processing` and the enqueue. Record this as a TD-02 revision that refines AMB-11 item 2 (`NoSuchUpload` → 410 only when no assembled object exists). (b) **Change the complete-path compensation target** from `processing → draft` to `processing → failed` with `processing_error_code = PROCESSING_ERROR` (already-legal transition (4) of TD-11), so the client recovers through the TD-12 reprocess endpoint, which already has its own enqueue compensation. Revise TD-01/AMB-13 and document the 503 → reprocess recovery path. (c) **Accept the forced re-upload** as a documented risk. On compensation, delete the assembled object and leave the video `draft`, so the retried complete returns 410 by design. Revise TD-01/AMB-13 to say so and drop the "tentar de novo" promise.
+_None._
 
 ### Ambiguities
 
@@ -217,3 +218,4 @@ _None._ _(`## UI Inventory` absent — check not applicable.)_
 - **AMB-11** _(resolved_by phase-03-videos/TD-02)_ — Option (a), TD-11 state machine untouched: non-`draft` video on part-URLs / list-parts / complete → 409 `VIDEO_NOT_IN_UPLOAD`; complete does `draft → processing` via conditional update, so a concurrent second complete gets the same 409. Upload expired/aborted by the 2-day lifecycle (S3 `NoSuchUpload`) → 410 `UPLOAD_EXPIRED`, video stays `draft` (row cleanup is the AMB-6 deferred task). S3-rejected `parts[]` (`InvalidPart` / `InvalidPartOrder`) → 400 `INVALID_UPLOAD_PARTS`, video stays `draft`, client may retry. All use the phase-02-auth/TD-07 error envelope. Recorded as a TD-02 revision.
 - **AMB-12** _(resolved_by phase-03-videos/TD-12)_ — Option (a), as a TD-12 revision: reprocess is owner-only (other channel or missing → 404, TD-10 matrix). Any non-reprocessable state (`draft`, `processing`, `ready`, or `failed` with a content/size code) → 409 `VIDEO_NOT_REPROCESSABLE`. `failed → processing` is a conditional update (only while `failed` + `PROCESSING_ERROR`) that also clears `processing_error_code` and increments a persisted attempt counter, so a concurrent second call gets the same 409. Each reprocess enqueues a job with a fresh `jobId` `{videoId}-{n}` (`-` instead of `:`, which BullMQ forbids in custom ids), so the retained failed job does not dedup the new one. Success → 202 Accepted. Also closed the two non-blocking points as a TD-10 revision: presigned stream/download URLs valid for 1 h (env-configurable; expiry checked only at request start; client re-requests on 403), and download serves the normalized `playback.mp4` with `Content-Disposition: attachment; filename="{slug}.mp4"` (original not served this phase).
 - **AMB-13** _(resolved_by phase-03-videos/TD-01)_ — Option (a) + AOF, recorded as revisions of TD-01 and TD-12: order is conditional update to `processing`, then BullMQ `add`. If the `add` fails, a conditional compensating update restores the previous state (`draft` on complete; `failed` + `PROCESSING_ERROR` on reprocess, attempt counter not reverted) and the API answers 503 `QUEUE_UNAVAILABLE` so the client retries. The Compose Redis service runs with AOF persistence (`appendonly yes`) so accepted jobs survive a restart. Also closed the three points left for plan-build: thumbnail frame at 10% of duration (first frame if < 1 s), JPEG max width 1280 px keeping aspect (TD-07 revision); transcode fallback `libx264 -preset veryfast -crf 23` + AAC 128 kbps + `+faststart` (TD-09 revision); complete-time container signature must match any allowed format, not necessarily the declared `contentType` (TD-13 revision).
+- **IC-4** _(resolved_by phase-03-videos/TD-01)_ — Option (b), as a TD-01 revision adjusting AMB-13: on complete, if the BullMQ `add` fails after `CompleteMultipartUpload` and the conditional `draft → processing`, the compensating conditional update moves the video to `failed` with `processing_error_code = PROCESSING_ERROR` (TD-11 transition (4), already legal) instead of back to `draft`; the response stays 503 `QUEUE_UNAVAILABLE`. The assembled object stays in storage and the client recovers through the TD-12 reprocess endpoint (which has its own enqueue compensation), so no re-upload is needed; a repeated complete gets 409 `VIDEO_NOT_IN_UPLOAD` (TD-02/AMB-11). Reprocess-side compensation unchanged.
