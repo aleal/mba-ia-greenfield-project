@@ -3,7 +3,7 @@ kind: phase
 name: phase-03-videos
 sources_mtime:
   docs/project-plan.md: "2026-12-01T15:51:02-03:00"
-  docs/decisions/technical-decisions-phase-03-videos.md: "2026-12-01T16:18:47-03:00"
+  docs/decisions/technical-decisions-phase-03-videos.md: "2026-12-01T16:26:48-03:00"
   docs/decisions/technical-decisions-openapi-docs-nestjs.md: "2026-12-01T15:52:26-03:00"
   docs/phases/phase-01-configuracao-base/context.md: "2026-12-01T15:52:26-03:00"
   docs/phases/phase-02-auth/context.md: "2026-12-01T15:52:26-03:00"
@@ -56,6 +56,8 @@ sources_mtime:
 | phase-03-videos/TD-10 | phase | Cross-layer | Delivery Mechanism for Streaming and Download | pending | — | — | — | Transversal — covers: "Reprodução via streaming (sem necessidade de download completo)", "Download do vídeo pelo usuário" |
 | phase-03-videos/TD-11 | phase | Cross-layer | Video Status Model | pending | — | — | — | Transversal — covers: "Pré-cadastro automático do vídeo como rascunho ao iniciar o upload", "Processamento automático do vídeo após upload (extração de duração e metadados)" |
 | phase-03-videos/TD-12 | phase | Backend | Processing Failure and Abandoned-Upload Policy | pending | — | — | — | Transversal — covers: "Processamento automático do vídeo após upload (extração de duração e metadados)", "Upload de vídeos com suporte a arquivos de até 10GB sem impacto na performance" |
+| phase-03-videos/TD-13 | phase | Cross-layer | Upload Input Acceptance Policy and Content Validation | pending | — | — | — | Transversal — covers: "Upload de vídeos com suporte a arquivos de até 10GB sem impacto na performance", "Processamento automático do vídeo após upload (extração de duração e metadados)" |
+| phase-03-videos/TD-14 | phase | Backend | Test Strategy for the Queue Consumer, Video Worker and FFmp… | pending | — | — | — | Transversal — covers: "Serviço de processamento em segundo plano (filas)", "Serviço de armazenamento de arquivos (vídeos e thumbnails)", "Processamento automático do vídeo após upload (extração de duração e metadados)", "Geração automática de thumbnail a partir de um frame do vídeo" |
 
 _Source files:_
 
@@ -65,12 +67,12 @@ _Source files:_
 
 | Capability (from project-plan.md) | Covered by |
 |-----------------------------------|------------|
-| Serviço de armazenamento de arquivos (vídeos e thumbnails) | phase-03-videos/TD-03, phase-03-videos/TD-04, phase-03-videos/TD-05 |
-| Serviço de processamento em segundo plano (filas) | phase-03-videos/TD-01 |
-| Upload de vídeos com suporte a arquivos de até 10GB sem impacto na performance | phase-03-videos/TD-02, phase-03-videos/TD-04, phase-03-videos/TD-12 |
+| Serviço de armazenamento de arquivos (vídeos e thumbnails) | phase-03-videos/TD-03, phase-03-videos/TD-04, phase-03-videos/TD-05, phase-03-videos/TD-14 |
+| Serviço de processamento em segundo plano (filas) | phase-03-videos/TD-01, phase-03-videos/TD-14 |
+| Upload de vídeos com suporte a arquivos de até 10GB sem impacto na performance | phase-03-videos/TD-02, phase-03-videos/TD-04, phase-03-videos/TD-12, phase-03-videos/TD-13 |
 | Pré-cadastro automático do vídeo como rascunho ao iniciar o upload | phase-03-videos/TD-11 |
-| Processamento automático do vídeo após upload (extração de duração e metadados) | phase-03-videos/TD-06, phase-03-videos/TD-07, phase-03-videos/TD-11, phase-03-videos/TD-12 |
-| Geração automática de thumbnail a partir de um frame do vídeo | phase-03-videos/TD-06, phase-03-videos/TD-07 |
+| Processamento automático do vídeo após upload (extração de duração e metadados) | phase-03-videos/TD-06, phase-03-videos/TD-07, phase-03-videos/TD-11, phase-03-videos/TD-12, phase-03-videos/TD-13, phase-03-videos/TD-14 |
+| Geração automática de thumbnail a partir de um frame do vídeo | phase-03-videos/TD-06, phase-03-videos/TD-07, phase-03-videos/TD-14 |
 | URL única por vídeo, sem conflito com outros vídeos | phase-03-videos/TD-08 |
 | Reprodução via streaming (sem necessidade de download completo) | phase-03-videos/TD-04, phase-03-videos/TD-09, phase-03-videos/TD-10 |
 | Download do vídeo pelo usuário | phase-03-videos/TD-10 |
