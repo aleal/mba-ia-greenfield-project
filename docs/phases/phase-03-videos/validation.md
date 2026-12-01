@@ -1,12 +1,18 @@
 ---
 kind: phase
 name: phase-03-videos
-status: clean
-issue_count: 0
+status: dirty
+issue_count: 2
 sources_mtime:
-  docs/phases/phase-03-videos/context.md: "2026-12-01T20:17:50-03:00"
-  docs/decisions/technical-decisions-phase-03-videos.md: "2026-12-01T20:14:26-03:00"
+  docs/phases/phase-03-videos/context.md: "2026-12-01T20:38:50-03:00"
+  docs/decisions/technical-decisions-phase-03-videos.md: "2026-12-01T20:32:49-03:00"
 issues:
+  - id: IC-8
+    status: open
+    summary: "P-3 keeps draft on storage error after uploadId consumed → IC-6 409 dead-end"
+  - id: IC-9
+    status: open
+    summary: "P-5 picks non-cover video stream but -map 0:v:0 may select the cover art"
   - id: IC-7
     status: resolved
     summary: "TD-13 extension allowlist: Recommendation has .m4v, PB-10 revision omits it"
@@ -176,7 +182,8 @@ advisories: []
 
 ### Inconsistencies
 
-_None._
+- **IC-8** — The P-3 storage-unavailable rule conflicts with the IC-6 resolution and with TD-12's promise that a transient fault never forces a re-upload. The TD-02 P-3 revision says: "erros do `CompleteMultipartUpload` fora de `NoSuchUpload`/`InvalidPart*` … responde 503 `STORAGE_UNAVAILABLE`. O estado do vídeo **não muda**". The TD-02 IC-6 revision says: "Se ainda estiver em `draft`, a API faz `HeadObject` na chave do original: se o objeto existir … → 409 `VIDEO_NOT_IN_UPLOAD`". Concrete failure: the `CompleteMultipartUpload` call times out or hits a network error after S3 has already assembled the object (the response is lost), or it succeeds and a later complete step fails with a storage error. Those later steps are the IC-3 size `HeadObject`, the 4 KB signature read, and the `DeleteObject` on rejection; P-3 lists only the IC-6 `HeadObject`, so their storage failures are either unspecified or fall under "estado não muda". In both cases the API answers 503 and the video stays `draft` with the `uploadId` already consumed. Every complete retry then gets `NoSuchUpload`, re-reads `draft`, finds the assembled object and answers 409 `VIDEO_NOT_IN_UPLOAD`. Reprocess refuses `draft` with 409 `VIDEO_NOT_REPROCESSABLE` (TD-12 AMB-12). The video is stuck in `draft` for good, with an orphaned object of up to 10 GiB, and the only way out is a new upload. This is the same dead-end that IC-4 closed for the enqueue step. Explicit choice: (a) make complete resumable. In the IC-6 branch "still `draft` + original object present", the API continues the complete from the `HeadObject` size check onward (size → signature → conditional `draft → processing` → `add`) instead of answering 409. The conditional update still arbitrates a real concurrent winner, so the loser keeps getting 409. P-3 stays "state unchanged + 503", and the client simply retries complete. (b) Once `CompleteMultipartUpload` has been called, any storage error in the remaining complete steps moves the video `draft → failed` with `PROCESSING_ERROR` (a new TD-11 transition) and answers 503. Reprocess then recovers it, but it skips the complete-time size and signature gates, so the worker would have to re-check them. (c) Accept the risk and document it, with recovery left to the deferred stale-draft cleanup task (AMB-6). Recorded as an Append revision of TD-02 (P-3/IC-6) under any option; option (b) also revises TD-11.
+- **IC-9** — The P-5 stream selection contradicts its own `-map`. The TD-07 P-5 revision says: "os metadados vêm do **primeiro stream de vídeo que não seja capa** (`disposition.attached_pic = 0`) … o ffmpeg mapeia **`-map 0:v:0 -map 0:a:0?`** (o mesmo par)". TD-09 P-5 repeats the same `-map` for `playback.mp4`. In ffmpeg the specifier `v` matches **every** video stream, attached pictures included, so `0:v:0` is the first video stream by index, whatever its disposition. When a cover-art stream (`attached_pic = 1`) comes before the real video track, ffprobe metadata (codec, width, height, the remux-vs-transcode decision) comes from the real track, while ffmpeg remuxes or transcodes the cover image into `playback.mp4` and grabs the thumbnail from it. That breaks the invariant P-5 was written for ("o mesmo vídeo (não capa) … usados para os metadados e para a decisão remux × transcode"). Explicit choice: (a) use `-map 0:V:0` (uppercase `V`, which matches only video streams that are not attached pictures, video thumbnails or cover art; confirm in the ffmpeg docs during resolve) in remux/transcode and thumbnail, keeping `-map 0:a:0?`; (b) map by the absolute stream `index` the worker picked from ffprobe's output (`-map 0:{videoIndex} -map 0:{audioIndex}?`), so ffprobe and ffmpeg share a single source of truth. Recorded as an Append revision of TD-07 and TD-09 (P-5).
 
 ### Ambiguities
 
@@ -202,7 +209,9 @@ _None._
 
 _None._ _(`## UI Inventory` absent — check not applicable.)_
 
-_Iteration 18:_ the IC-7 revision of TD-13 (extension allowlist `.mp4 .mov .webm .mkv`, MIME set without `video/x-m4v`, ISO-BMFF still accepted by the signature check and ffprobe) matches PB-10 and the TD-13 Decision. It introduces no new contradiction, and the three notes below still apply.
+_Iteration 19:_ the P-1 to P-8 revisions were checked against each other, TD-11's closed state machine and code set, and the inherited conventions. P-1 (`redis:7.4-alpine`, AOF, named volume), P-2 (`@Throttle` 120/60 s on `VideosController`, global 10/60 s guard from phase-02-auth/TD-08 unchanged), P-4 (EBML at offset 0 / `ftyp` or legacy QuickTime box type at offset 4), P-6 (literal `format_name`), P-7 (`ON DELETE NO ACTION`; `duration_seconds decimal(10,3)`) and P-8 (fields omitted outside their state, nullable `audioCodec`/`bitRate` in `ready`) introduce no contradiction. The two problems are P-3 (IC-8) and P-5 (IC-9). Two notes, neither of them an issue: (4) the label "P-7" is used twice, once for the TD-02 FK action and once for the TD-11 `duration_seconds` type. The audit trail stays unambiguous because the TD differs, but cite them as "TD-02 P-7" / "TD-11 P-7" in plan-build. (5) With the P-4 signature rule, the TD-14 fixture `image.jpg` (JPEG `FF D8 FF`) is now rejected at complete with `INVALID_CONTENT` and never reaches ffprobe. To keep the "probes as video" trap covered, test it at the worker/ffprobe layer (integration) and not in the full-pipeline E2E. The three notes below still apply.
+
+_Iteration 18:_ the IC-7 revision of TD-13 (extension allowlist `.mp4 .mov .webm .mkv`, MIME set without `video/x-m4v`, ISO-BMFF still accepted by the signature check and ffprobe) matches PB-10 and the TD-13 Decision. It introduces no new contradiction.
 
 _Non-blocking notes for `/plan-build` (iteration 17, not issues):_ the PB-1…PB-14 revisions (routes keyed by slug, camelCase `VideoResponse` shared by initiate/GET/complete/reprocess, `VIDEO_NOT_FOUND` on every video route, `declared_size_bytes` / `upload_id` columns, `ListParts MaxParts: 1` before signing, the `QUEUE_ENQUEUE_TIMEOUT_MS` + `enableOfflineQueue: false` producer, the `UNSUPPORTED_FORMAT` broadening, production Dockerfiles deferred, local bucket/scratch/image values) were checked against each other, against TD-11's closed state machine and code set, and against the inherited phase-01 Joi/`registerAs` and phase-02 TD-07 envelope conventions. No contradiction besides IC-7. Three implementation details: (1) the TTL keys are now capped unevenly. `UPLOAD_PART_URL_TTL_SECONDS` and `WORKER_INPUT_URL_TTL_SECONDS` have `max(604800)`, but `DELIVERY_URL_TTL_SECONDS` (TD-10) still has no cap, so give it the same SigV4 ceiling. (2) TD-13 PB-14 classifies "ffprobe non-zero after a successful `HeadObject`" as permanent. That means a MinIO blip in the few milliseconds between `HeadObject` and the probe's HTTP read would permanently fail a valid video, and only a user re-upload would fix it, since reprocess refuses `UNSUPPORTED_FORMAT`. The window is tiny and the rule is decided, so this is not an issue. If you want to close it within the decided rule, retry `HeadObject` after a failed probe and treat the failure as transient when it fails. (3) A ghost job (TD-01 PB-13) that passes the start guard before the compensation lands can still upload `playback.mp4` / thumbnail to the deterministic TD-03 keys after a later attempt has set `ready`. This is harmless: same input, same ffmpeg parameters, `lib-storage` `Upload` replaces the object atomically on `CompleteMultipartUpload` and aborts on error. Its final transition is discarded by the AMB-14 guard. Mention it in the worker SI so nobody "fixes" it with a lock.
 
