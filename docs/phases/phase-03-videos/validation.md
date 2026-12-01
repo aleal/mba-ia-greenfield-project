@@ -2,11 +2,14 @@
 kind: phase
 name: phase-03-videos
 status: dirty
-issue_count: 0
+issue_count: 1
 sources_mtime:
-  docs/phases/phase-03-videos/context.md: "2026-12-01T17:03:26-03:00"
-  docs/decisions/technical-decisions-phase-03-videos.md: "2026-12-01T17:01:20-03:00"
+  docs/phases/phase-03-videos/context.md: "2026-12-01T17:08:19-03:00"
+  docs/decisions/technical-decisions-phase-03-videos.md: "2026-12-01T17:06:07-03:00"
 issues:
+  - id: IC-4
+    status: open
+    summary: "Complete retry after 503 QUEUE_UNAVAILABLE hits consumed uploadId → 410 re-upload"
   - id: AMB-13
     status: resolved
     summary: "Enqueue failure after draft/failed→processing leaves video stuck in processing"
@@ -152,7 +155,7 @@ advisories: []
 
 ### Inconsistencies
 
-_None._
+- **IC-4** — The AMB-13 compensation on complete is not actually retryable. TD-01 (revision AMB-13) says: on `add` failure after `draft → processing`, compensate `processing → draft` and answer **503 `QUEUE_UNAVAILABLE`** "para o cliente tentar de novo". But by that point the complete flow (TD-02 revisions IC-3/AMB-10) has already run `CompleteMultipartUpload` — the `uploadId` is consumed and the object is assembled at its final key. A retried complete on the now-`draft` video calls `CompleteMultipartUpload` / `ListParts` again on that `uploadId`, S3/MinIO answer `NoSuchUpload`, and TD-02 (revision AMB-11, item 2) maps that to **410 `UPLOAD_EXPIRED`** → "o cliente precisa iniciar um novo upload". Net effect: a transient Redis outage forces a full re-upload (up to 10 GiB), which contradicts TD-12's Recommendation ("never forces a 10GB re-upload for a transient fault"). It also orphans the assembled object, which the 2-day `AbortIncompleteMultipartUpload` rule (TD-12/AMB-6) never touches because it is no longer an incomplete multipart upload. Explicit choice: (a) **make complete idempotent past the S3 step.** On complete for a `draft` video, if the assembled object already exists (`HeadObject` at the TD-03 key succeeds, or a persisted "upload assembled" marker is set), skip `CompleteMultipartUpload` and go straight to the size/signature checks, the conditional `draft → processing` and the enqueue. Record this as a TD-02 revision that refines AMB-11 item 2 (`NoSuchUpload` → 410 only when no assembled object exists). (b) **Change the complete-path compensation target** from `processing → draft` to `processing → failed` with `processing_error_code = PROCESSING_ERROR` (already-legal transition (4) of TD-11), so the client recovers through the TD-12 reprocess endpoint, which already has its own enqueue compensation. Revise TD-01/AMB-13 and document the 503 → reprocess recovery path. (c) **Accept the forced re-upload** as a documented risk. On compensation, delete the assembled object and leave the video `draft`, so the retried complete returns 410 by design. Revise TD-01/AMB-13 to say so and drop the "tentar de novo" promise.
 
 ### Ambiguities
 
