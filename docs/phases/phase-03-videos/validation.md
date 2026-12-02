@@ -1,12 +1,16 @@
 ---
 kind: phase
 name: phase-03-videos
-status: clean
-issue_count: 0
+status: dirty
+issue_count: 1
 sources_mtime:
-  docs/phases/phase-03-videos/context.md: "2026-12-01T20:48:52-03:00"
-  docs/decisions/technical-decisions-phase-03-videos.md: "2026-12-01T20:48:22-03:00"
+  docs/phases/phase-03-videos/context.md: "2026-12-01T21:29:27-03:00"
+  docs/decisions/technical-decisions-phase-03-videos.md: "2026-12-01T21:05:26-03:00"
+  docs/decisions/technical-decisions-minio-local-image-chainguard.md: "2026-12-01T21:16:29-03:00"
 issues:
+  - id: OQ-16
+    status: open
+    summary: "minio-local-image-chainguard/TD-01 pending — overlaps decided TD-05 (MinIO image)"
   - id: IC-10
     status: resolved
     summary: "Cover-art-only file passes TD-13 \"≥1 video stream\" but IC-9 finds no non-cover stream"
@@ -208,11 +212,13 @@ _None._
 
 ### Unresolved Open Questions
 
-_None._
+- **OQ-16** — `minio-local-image-chainguard/TD-01` pending — Local MinIO Image Source (Chainguard rebuild pinned by digest). It targets the same topic as `phase-03-videos/TD-05`, which is still `decided` A ("last official MinIO image, pinned"; PB-8 revision fixes a `RELEASE.2025-09-…` tag). Both now sit in the Decisions Index and in the "Serviço de armazenamento de arquivos" coverage row. While it stays pending, `/plan-build` has no single answer for the `minio` service image. Resolution: fill the **Decision:** field of TD-01 in `docs/decisions/technical-decisions-minio-local-image-chainguard.md`, then re-run `/plan-context phase-03-videos` and `/plan-validate phase-03-videos`. If the decision supersedes TD-05, also mark TD-05 as superseded and reconcile the revisions that cite its tag: TD-05 PB-8 (MinIO tag checked with `docker pull` in the smoke) and TD-12 PB-8 (`MINIO_API_STALE_UPLOADS_EXPIRY` checked on "the image pinned in TD-05, 2025-09 release"). Both must point at the Chainguard digest instead. The TD-05 `storage-init` revision (`amazon/aws-cli` 2.x tag) is independent of the MinIO image and is not affected.
 
 ### UI Coverage Gaps
 
 _None._ _(`## UI Inventory` absent — check not applicable.)_
+
+_Iteration 22:_ context.md now pulls in the ad-hoc doc `minio-local-image-chainguard` (`related_phases: [3]`), whose only TD is pending (OQ-16). I also checked the three revisions added since iteration 21. (1) TD-01 PB-15 (`REDIS_HOST` default `redis`, `REDIS_PORT` default `6379`, Joi-validated, read by `queue.config.ts` via `registerAs('queue')`, no `REDIS_URL`) matches the phase-01 config conventions and the Compose service-name networking rule. (2) TD-13 PB-16 (case-insensitive extension match, `fileName` still not persisted) matches the PB-10/IC-7 allowlist. (3) TD-11 PB-17 (`bit_rate` = ffprobe `format.bit_rate` as an integer, `null` when absent or not numeric) matches the nullable `bitRate` in `ready` from P-8. None of them adds a contradiction. Earlier notes still apply, including the missing `max(604800)` on `DELIVERY_URL_TTL_SECONDS` (iteration 17, note 1).
 
 _Iteration 21:_ checked the two TD-02 revisions that closed the iteration-20 notes. They supersede the iteration-20 suggestion to delete before the update. (1) Rejection order (conditional `draft → failed` → `DeleteObject` → 422) is coherent with IC-6/IC-8: a concurrent complete that re-reads after the update sees `failed` and gets 409, and P-3 (503, state unchanged) now only applies before the transition. (2) `parts[]` required and validated on the resume path matches the single PB-2 DTO. No new contradiction. Two notes for `/plan-build`, neither of them an issue: (a) TD-11 transition (2) and the TD-13 Recommendation still say the rejected object "is deleted". Read that through the TD-02 revision: deletion is best-effort after the update, and a failed `DeleteObject` leaves an orphan that no lifecycle rule collects, since `AbortIncompleteMultipartUpload` only covers incomplete multiparts. Log it with the video id and key so it can be cleaned up by hand. (b) Narrow race: complete B re-reads `draft` + object present and takes the IC-8 resume path while complete A rejects the same content and then deletes the object. B's size `HeadObject` or signature read can hit `NotFound`/`NoSuchKey` and answer 503 `STORAGE_UNAVAILABLE` instead of 409. A retry re-reads `failed` and gets 409, so it converges with no stuck state. Map `NotFound`/`NoSuchKey` on the resume path to a re-read of the video (not `draft` → 409) in the complete SI if you want the exact contract.
 
