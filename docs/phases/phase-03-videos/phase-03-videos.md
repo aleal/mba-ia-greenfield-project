@@ -330,7 +330,7 @@ Entregar no `nestjs-project` o serviço de armazenamento de arquivos (vídeos e 
 ### SI-03.12 — Endpoint POST /videos (initiate)
 
 **Route:** POST /videos
-**Test Specs:** _pending /plan-test-specs_
+**Test Specs:** see `nestjs-project/specs/videos-initiate.plan.md`
 **Authorization:** Authenticated (cria no próprio canal)
 
 **Description:** Pré-cadastra o vídeo como rascunho e abre a sessão multipart no storage, criando o `VideosModule`, o `VideosController` e o `VideoResponse` usados por todas as rotas de vídeo.
@@ -370,7 +370,7 @@ Entregar no `nestjs-project` o serviço de armazenamento de arquivos (vídeos e 
 ### SI-03.13 — Endpoint GET /videos/:slug (status do dono)
 
 **Route:** GET /videos/:slug
-**Test Specs:** _pending /plan-test-specs_
+**Test Specs:** see `nestjs-project/specs/videos-status.plan.md`
 **Authorization:** Owner (outro canal ou inexistente → 404)
 
 **Description:** Dá ao dono a leitura do status e dos metadados do vídeo e cria a busca por posse reutilizada por todas as rotas `/videos/:slug`.
@@ -400,7 +400,7 @@ Entregar no `nestjs-project` o serviço de armazenamento de arquivos (vídeos e 
 ### SI-03.14 — Endpoint GET /videos/:slug/upload/parts
 
 **Route:** GET /videos/:slug/upload/parts
-**Test Specs:** _pending /plan-test-specs_
+**Test Specs:** see `nestjs-project/specs/videos-upload-parts.plan.md`
 **Authorization:** Owner (só em `draft`)
 
 **Description:** Permite retomar o upload a partir da verdade do storage e cria a resolução de `NoSuchUpload` (regra IC-6) compartilhada pelas rotas da sessão de upload.
@@ -434,7 +434,7 @@ Entregar no `nestjs-project` o serviço de armazenamento de arquivos (vídeos e 
 ### SI-03.15 — Endpoint POST /videos/:slug/upload/part-urls
 
 **Route:** POST /videos/:slug/upload/part-urls
-**Test Specs:** _pending /plan-test-specs_
+**Test Specs:** see `nestjs-project/specs/videos-upload-part-urls.plan.md`
 **Authorization:** Owner (só em `draft`)
 
 **Description:** Emite as URLs pré-assinadas públicas das partes pedidas, conferindo antes no storage que o upload ainda está vivo.
@@ -499,7 +499,7 @@ Entregar no `nestjs-project` o serviço de armazenamento de arquivos (vídeos e 
 ### SI-03.17 — Endpoint POST /videos/:slug/upload/complete
 
 **Route:** POST /videos/:slug/upload/complete
-**Test Specs:** _pending /plan-test-specs_
+**Test Specs:** see `nestjs-project/specs/videos-upload-complete.plan.md`
 **Authorization:** Owner (só em `draft`)
 
 **Description:** Fecha o upload: aplica a transição da máquina de estados conforme o veredito do storage, rejeita com a ordem fixada no TD-02 e enfileira o processamento com compensação se a fila falhar.
@@ -536,7 +536,7 @@ Entregar no `nestjs-project` o serviço de armazenamento de arquivos (vídeos e 
 ### SI-03.18 — Endpoint POST /videos/:slug/reprocess
 
 **Route:** POST /videos/:slug/reprocess
-**Test Specs:** _pending /plan-test-specs_
+**Test Specs:** see `nestjs-project/specs/videos-reprocess.plan.md`
 **Authorization:** Owner (só `failed` + `PROCESSING_ERROR`)
 
 **Description:** Reenfileira um vídeo que falhou por erro transitório, com um `jobId` novo por tentativa e compensação se a fila falhar.
@@ -568,7 +568,7 @@ Entregar no `nestjs-project` o serviço de armazenamento de arquivos (vídeos e 
 ### SI-03.19 — Endpoint GET /videos/:slug/playback (URL de streaming)
 
 **Route:** GET /videos/:slug/playback
-**Test Specs:** _pending /plan-test-specs_
+**Test Specs:** see `nestjs-project/specs/videos-playback.plan.md`
 **Authorization:** Owner (só em `ready`)
 
 **Description:** Entrega ao dono uma URL pré-assinada curta do `playback.mp4` normalizado, servida pelo storage com suporte a `Range` para streaming sem download completo.
@@ -598,7 +598,7 @@ Entregar no `nestjs-project` o serviço de armazenamento de arquivos (vídeos e 
 ### SI-03.20 — Endpoint GET /videos/:slug/download (URL de download)
 
 **Route:** GET /videos/:slug/download
-**Test Specs:** _pending /plan-test-specs_
+**Test Specs:** see `nestjs-project/specs/videos-download.plan.md`
 **Authorization:** Owner (só em `ready`)
 
 **Description:** Entrega ao dono uma URL pré-assinada que baixa o `playback.mp4` como anexo nomeado pelo slug; o original não é servido nesta fase.
