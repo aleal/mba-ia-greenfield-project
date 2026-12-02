@@ -22,7 +22,7 @@ target_file: test/videos-initiate.e2e-spec.ts
 
 **Covers AC:** #1, #5
 **Source:** auto
-**Last sync:** 2026-12-02T00:06:22Z
+**Last sync:** 2026-12-02T00:39:56Z
 
 **Steps:**
   1. POST /videos com `{ title: "Meu vídeo", fileName: "a.mp4", contentType: "video/mp4", sizeBytes: 134217729 }` e Bearer do dono
@@ -38,7 +38,7 @@ target_file: test/videos-initiate.e2e-spec.ts
 
 **Covers AC:** #2
 **Source:** auto
-**Last sync:** 2026-12-02T00:06:22Z
+**Last sync:** 2026-12-02T00:39:56Z
 
 **Steps:**
   1. POST /videos com corpo válido e `sizeBytes: 10737418241`
@@ -52,7 +52,7 @@ target_file: test/videos-initiate.e2e-spec.ts
 
 **Covers AC:** #3
 **Source:** auto
-**Last sync:** 2026-12-02T00:06:22Z
+**Last sync:** 2026-12-02T00:39:56Z
 
 **Steps:**
   1. POST /videos com corpo válido e `contentType: "video/x-m4v"`
@@ -66,7 +66,7 @@ target_file: test/videos-initiate.e2e-spec.ts
 
 **Covers AC:** #4
 **Source:** auto
-**Last sync:** 2026-12-02T00:06:22Z
+**Last sync:** 2026-12-02T00:39:56Z
 
 **Steps:**
   1. POST /videos com `fileName: "a.mov"` e `contentType: "video/mp4"` (demais campos válidos)
@@ -76,7 +76,7 @@ target_file: test/videos-initiate.e2e-spec.ts
 
 **Covers AC:** #6
 **Source:** auto
-**Last sync:** 2026-12-02T00:06:22Z
+**Last sync:** 2026-12-02T00:39:56Z
 
 **Steps:**
   1. Com o storage inalcançável, POST /videos com corpo válido
@@ -87,7 +87,7 @@ target_file: test/videos-initiate.e2e-spec.ts
 
 **Covers AC:** #7
 **Source:** auto
-**Last sync:** 2026-12-02T00:06:22Z
+**Last sync:** 2026-12-02T00:39:56Z
 
 **Steps:**
   1. POST /videos com corpo válido e sem header `Authorization`
@@ -97,7 +97,7 @@ target_file: test/videos-initiate.e2e-spec.ts
 
 **Covers AC:** #8
 **Source:** auto
-**Last sync:** 2026-12-02T00:06:22Z
+**Last sync:** 2026-12-02T00:39:56Z
 
 **Steps:**
   1. Enviar 11 requisições seguidas às rotas `/videos` com o Bearer do dono

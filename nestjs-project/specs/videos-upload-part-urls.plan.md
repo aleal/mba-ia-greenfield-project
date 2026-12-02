@@ -22,7 +22,7 @@ target_file: test/videos-upload-part-urls.e2e-spec.ts
 
 **Covers AC:** #1
 **Source:** auto
-**Last sync:** 2026-12-02T00:06:22Z
+**Last sync:** 2026-12-02T00:39:56Z
 
 **Steps:**
   1. Criar um vídeo `draft` com `totalParts >= 2` e chamar POST /videos/:slug/upload/part-urls com `{ partNumbers: [1, 2] }`
@@ -33,7 +33,7 @@ target_file: test/videos-upload-part-urls.e2e-spec.ts
 
 **Covers AC:** #2
 **Source:** auto
-**Last sync:** 2026-12-02T00:06:22Z
+**Last sync:** 2026-12-02T00:39:56Z
 
 **Steps:**
   1. Obter a URL da parte 1 via POST /videos/:slug/upload/part-urls
@@ -46,7 +46,7 @@ target_file: test/videos-upload-part-urls.e2e-spec.ts
 
 **Covers AC:** #3
 **Source:** auto
-**Last sync:** 2026-12-02T00:06:22Z
+**Last sync:** 2026-12-02T00:39:56Z
 
 **Steps:**
   1. POST /videos/:slug/upload/part-urls com 101 itens em `partNumbers`
@@ -62,7 +62,7 @@ target_file: test/videos-upload-part-urls.e2e-spec.ts
 
 **Covers AC:** #4
 **Source:** auto
-**Last sync:** 2026-12-02T00:06:22Z
+**Last sync:** 2026-12-02T00:39:56Z
 
 **Steps:**
   1. Criar um vídeo `draft` e abortar o multipart dele direto no storage
@@ -74,7 +74,7 @@ target_file: test/videos-upload-part-urls.e2e-spec.ts
 
 **Covers AC:** #5
 **Source:** auto
-**Last sync:** 2026-12-02T00:06:22Z
+**Last sync:** 2026-12-02T00:39:56Z
 
 **Steps:**
   1. Com um vídeo do dono fora de `draft`, chamar POST /videos/:slug/upload/part-urls com `{ partNumbers: [1] }`

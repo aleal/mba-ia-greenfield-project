@@ -22,7 +22,7 @@ target_file: test/videos-status.e2e-spec.ts
 
 **Covers AC:** #1
 **Source:** auto
-**Last sync:** 2026-12-02T00:06:22Z
+**Last sync:** 2026-12-02T00:39:56Z
 
 **Steps:**
   1. Criar um vídeo `draft` via POST /videos e chamar GET /videos/:slug com o Bearer do dono
@@ -33,7 +33,7 @@ target_file: test/videos-status.e2e-spec.ts
 
 **Covers AC:** #2
 **Source:** auto
-**Last sync:** 2026-12-02T00:06:22Z
+**Last sync:** 2026-12-02T00:39:56Z
 
 **Steps:**
   1. Com um vídeo do dono em `ready` sem stream de áudio no banco, chamar GET /videos/:slug
@@ -44,7 +44,7 @@ target_file: test/videos-status.e2e-spec.ts
 
 **Covers AC:** #3
 **Source:** auto
-**Last sync:** 2026-12-02T00:06:22Z
+**Last sync:** 2026-12-02T00:39:56Z
 
 **Steps:**
   1. Com um vídeo do dono em `failed` no banco, chamar GET /videos/:slug
@@ -55,7 +55,7 @@ target_file: test/videos-status.e2e-spec.ts
 
 **Covers AC:** #4
 **Source:** auto
-**Last sync:** 2026-12-02T00:06:22Z
+**Last sync:** 2026-12-02T00:39:56Z
 
 **Steps:**
   1. Com um vídeo do dono, chamar GET /videos/:slug com o Bearer do usuário de outro canal

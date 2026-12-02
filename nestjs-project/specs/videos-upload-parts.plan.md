@@ -22,7 +22,7 @@ target_file: test/videos-upload-parts.e2e-spec.ts
 
 **Covers AC:** #1
 **Source:** auto
-**Last sync:** 2026-12-02T00:06:22Z
+**Last sync:** 2026-12-02T00:39:56Z
 
 **Steps:**
   1. Criar um vídeo `draft` via POST /videos, obter URLs via POST /videos/:slug/upload/part-urls e enviar as partes 1 e 2 direto ao storage pelo helper de `Host` preservado
@@ -35,7 +35,7 @@ target_file: test/videos-upload-parts.e2e-spec.ts
 
 **Covers AC:** #2
 **Source:** auto
-**Last sync:** 2026-12-02T00:06:22Z
+**Last sync:** 2026-12-02T00:39:56Z
 
 **Steps:**
   1. Com um vídeo do dono em `processing`, chamar GET /videos/:slug/upload/parts
@@ -49,7 +49,7 @@ target_file: test/videos-upload-parts.e2e-spec.ts
 
 **Covers AC:** #3
 **Source:** auto
-**Last sync:** 2026-12-02T00:06:22Z
+**Last sync:** 2026-12-02T00:39:56Z
 
 **Steps:**
   1. Criar um vídeo `draft` e abortar o multipart dele direto no storage
@@ -61,7 +61,7 @@ target_file: test/videos-upload-parts.e2e-spec.ts
 
 **Covers AC:** #4
 **Source:** auto
-**Last sync:** 2026-12-02T00:06:22Z
+**Last sync:** 2026-12-02T00:39:56Z
 
 **Steps:**
   1. Criar um vídeo `draft`, enviar as partes e concluir o multipart direto no storage (objeto original presente), sem chamar o complete da API
@@ -72,7 +72,7 @@ target_file: test/videos-upload-parts.e2e-spec.ts
 
 **Covers AC:** #5
 **Source:** auto
-**Last sync:** 2026-12-02T00:06:22Z
+**Last sync:** 2026-12-02T00:39:56Z
 
 **Steps:**
   1. Criar um vídeo `draft` e, com o storage inalcançável, chamar GET /videos/:slug/upload/parts

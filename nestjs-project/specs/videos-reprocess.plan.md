@@ -22,7 +22,7 @@ target_file: test/videos-reprocess.e2e-spec.ts
 
 **Covers AC:** #1
 **Source:** auto
-**Last sync:** 2026-12-02T00:06:22Z
+**Last sync:** 2026-12-02T00:39:56Z
 
 **Steps:**
   1. Com um vídeo do dono em `failed`, `processing_error_code = PROCESSING_ERROR` e `processing_attempt = 1`, chamar POST /videos/:slug/reprocess
@@ -33,7 +33,7 @@ target_file: test/videos-reprocess.e2e-spec.ts
 
 **Covers AC:** #2
 **Source:** auto
-**Last sync:** 2026-12-02T00:06:22Z
+**Last sync:** 2026-12-02T00:39:56Z
 
 **Steps:**
   1. Para cada estado inelegível do vídeo do dono — `draft`, `processing`, `ready`, e `failed` com `INVALID_CONTENT`, `INVALID_SIZE`, `UNSUPPORTED_FORMAT` e `NO_VIDEO_STREAM` — chamar POST /videos/:slug/reprocess
@@ -44,7 +44,7 @@ target_file: test/videos-reprocess.e2e-spec.ts
 
 **Covers AC:** #3
 **Source:** auto
-**Last sync:** 2026-12-02T00:06:22Z
+**Last sync:** 2026-12-02T00:39:56Z
 
 **Steps:**
   1. Com um vídeo do dono em `failed` + `PROCESSING_ERROR`, disparar dois POST /videos/:slug/reprocess em paralelo
@@ -54,7 +54,7 @@ target_file: test/videos-reprocess.e2e-spec.ts
 
 **Covers AC:** #4
 **Source:** auto
-**Last sync:** 2026-12-02T00:06:22Z
+**Last sync:** 2026-12-02T00:39:56Z
 
 **Steps:**
   1. Com um vídeo do dono em `failed` + `PROCESSING_ERROR` (`processing_attempt = n`) e o Redis fora do ar, chamar POST /videos/:slug/reprocess
@@ -68,7 +68,7 @@ target_file: test/videos-reprocess.e2e-spec.ts
 
 **Covers AC:** #5
 **Source:** auto
-**Last sync:** 2026-12-02T00:06:22Z
+**Last sync:** 2026-12-02T00:39:56Z
 
 **Steps:**
   1. Com um vídeo do dono em `failed` + `PROCESSING_ERROR`, chamar POST /videos/:slug/reprocess com o Bearer do usuário de outro canal

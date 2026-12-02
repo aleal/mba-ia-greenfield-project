@@ -23,7 +23,7 @@ Vídeo `ready` preparado com `playback_key` apontando para um `playback.mp4` pre
 
 **Covers AC:** #1
 **Source:** auto
-**Last sync:** 2026-12-02T00:06:22Z
+**Last sync:** 2026-12-02T00:39:56Z
 
 **Steps:**
   1. Com um vídeo do dono em `ready`, chamar GET /videos/:slug/playback
@@ -34,7 +34,7 @@ Vídeo `ready` preparado com `playback_key` apontando para um `playback.mp4` pre
 
 **Covers AC:** #2
 **Source:** auto
-**Last sync:** 2026-12-02T00:06:22Z
+**Last sync:** 2026-12-02T00:39:56Z
 
 **Steps:**
   1. Obter a `url` via GET /videos/:slug/playback
@@ -46,7 +46,7 @@ Vídeo `ready` preparado com `playback_key` apontando para um `playback.mp4` pre
 
 **Covers AC:** #3
 **Source:** auto
-**Last sync:** 2026-12-02T00:06:22Z
+**Last sync:** 2026-12-02T00:39:56Z
 
 **Steps:**
   1. Para o vídeo do dono em `draft`, `processing` e `failed`, chamar GET /videos/:slug/playback
@@ -56,7 +56,7 @@ Vídeo `ready` preparado com `playback_key` apontando para um `playback.mp4` pre
 
 **Covers AC:** #4
 **Source:** auto
-**Last sync:** 2026-12-02T00:06:22Z
+**Last sync:** 2026-12-02T00:39:56Z
 
 **Steps:**
   1. Com um vídeo `ready` do dono, chamar GET /videos/:slug/playback com o Bearer do usuário de outro canal
