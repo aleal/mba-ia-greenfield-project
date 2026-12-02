@@ -10,7 +10,7 @@ target_file: test/videos-upload-complete.e2e-spec.ts
 
 ## Application Overview
 
-`POST /videos/:slug/upload/complete` fecha o upload na ordem fixa do TD-02: `CompleteMultipartUpload` (ou caminho retomado) → `HeadObject` (tamanho) → assinatura dos primeiros 4 KB → update condicional → `add` do job. No aceite, o vídeo vai `draft → processing` e o job `{videoId}-{n}` entra na fila `video-processing` (`202`). Na rejeição, o vídeo vai para `failed` com `INVALID_SIZE`/`INVALID_CONTENT`, o original é apagado best-effort e a resposta é `422`. O perdedor de um update concorrente recebe `409`; falha de enqueue aplica compensação (`failed` + `PROCESSING_ERROR`) e responde `503` `QUEUE_UNAVAILABLE`.
+`POST /videos/:slug/upload/complete` fecha o upload na ordem fixa do TD-02: `CompleteMultipartUpload` (ou caminho retomado) → `HeadObject` (tamanho) → assinatura dos primeiros 4 KB → update condicional → `add` do job. No aceite, o vídeo vai `draft → processing` e o job `{videoId}-{n}` entra na fila `video-processing` (`202`). Na rejeição, o vídeo vai para `failed` com `INVALID_SIZE`/`INVALID_CONTENT`, o original é apagado best-effort e a resposta é `422`. Se o S3 recusar o `parts[]` no `CompleteMultipartUpload` (`InvalidPart` / `InvalidPartOrder` / `EntityTooSmall` — parte que não é a última com menos de 5 MiB), a resposta é `400` `INVALID_UPLOAD_PARTS` e o vídeo continua `draft`. O perdedor de um update concorrente recebe `409`; falha de enqueue aplica compensação (`failed` + `PROCESSING_ERROR`) e responde `503` `QUEUE_UNAVAILABLE`.
 
 ## Test Scenarios
 
@@ -23,7 +23,7 @@ Fixtures de mídia em `test/fixtures/video/` (`h264-aac.mp4`, `not-video.pdf`), 
 
 **Covers AC:** #1
 **Source:** auto
-**Last sync:** 2026-12-02T00:39:56Z
+**Last sync:** 2026-12-02T18:13:22Z
 
 **Steps:**
   1. Initiate com `sizeBytes` igual ao tamanho de `h264-aac.mp4`, obter a URL da parte 1 e enviar o arquivo direto ao storage
@@ -35,7 +35,7 @@ Fixtures de mídia em `test/fixtures/video/` (`h264-aac.mp4`, `not-video.pdf`), 
 
 **Covers AC:** #2
 **Source:** auto
-**Last sync:** 2026-12-02T00:39:56Z
+**Last sync:** 2026-12-02T18:13:22Z
 
 **Steps:**
   1. Initiate com `sizeBytes` igual ao tamanho de `not-video.pdf` e enviar o arquivo como parte 1 direto ao storage
@@ -49,7 +49,7 @@ Fixtures de mídia em `test/fixtures/video/` (`h264-aac.mp4`, `not-video.pdf`), 
 
 **Covers AC:** #3
 **Source:** auto
-**Last sync:** 2026-12-02T00:39:56Z
+**Last sync:** 2026-12-02T18:13:22Z
 
 **Steps:**
   1. Initiate com `sizeBytes` diferente do tamanho real de `h264-aac.mp4` (mesmo `totalParts`) e enviar o arquivo como parte 1
@@ -61,7 +61,7 @@ Fixtures de mídia em `test/fixtures/video/` (`h264-aac.mp4`, `not-video.pdf`), 
 
 **Covers AC:** #4
 **Source:** auto
-**Last sync:** 2026-12-02T00:39:56Z
+**Last sync:** 2026-12-02T18:13:22Z
 
 **Steps:**
   1. Preparar um upload de `not-video.pdf` pronto para o complete, com o `DeleteObject` do original falhando
@@ -73,7 +73,7 @@ Fixtures de mídia em `test/fixtures/video/` (`h264-aac.mp4`, `not-video.pdf`), 
 
 **Covers AC:** #5
 **Source:** auto
-**Last sync:** 2026-12-02T00:39:56Z
+**Last sync:** 2026-12-02T18:13:22Z
 
 **Steps:**
   1. Preparar um upload válido de `h264-aac.mp4` e disparar dois POST /videos/:slug/upload/complete em paralelo com o mesmo corpo
@@ -84,7 +84,7 @@ Fixtures de mídia em `test/fixtures/video/` (`h264-aac.mp4`, `not-video.pdf`), 
 
 **Covers AC:** #6
 **Source:** auto
-**Last sync:** 2026-12-02T00:39:56Z
+**Last sync:** 2026-12-02T18:13:22Z
 
 **Steps:**
   1. Concluir um upload válido com `202`
@@ -95,7 +95,7 @@ Fixtures de mídia em `test/fixtures/video/` (`h264-aac.mp4`, `not-video.pdf`), 
 
 **Covers AC:** #7
 **Source:** auto
-**Last sync:** 2026-12-02T00:39:56Z
+**Last sync:** 2026-12-02T18:13:22Z
 
 **Steps:**
   1. Preparar um upload válido de `h264-aac.mp4` e, com o Redis fora do ar, chamar POST /videos/:slug/upload/complete
@@ -108,7 +108,7 @@ Fixtures de mídia em `test/fixtures/video/` (`h264-aac.mp4`, `not-video.pdf`), 
 
 **Covers AC:** #8
 **Source:** auto
-**Last sync:** 2026-12-02T00:39:56Z
+**Last sync:** 2026-12-02T18:13:22Z
 
 **Steps:**
   1. Com um vídeo `draft` do dono, POST /videos/:slug/upload/complete com `{ parts: [] }`
