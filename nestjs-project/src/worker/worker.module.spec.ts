@@ -20,9 +20,14 @@ describe('WorkerModule', () => {
     expect(module.get(StoragePresignerService)).toBeInstanceOf(
       StoragePresignerService,
     );
-    expect(module.get<Queue>(getQueueToken(VIDEO_PROCESSING_QUEUE)).name).toBe(
-      VIDEO_PROCESSING_QUEUE,
-    );
+    const queue = module.get<Queue>(getQueueToken(VIDEO_PROCESSING_QUEUE));
+    expect(queue.name).toBe(VIDEO_PROCESSING_QUEUE);
+    // The consumer's Worker inherits this connection: it must be the
+    // consumer one, never the API producer's fail-fast connection.
+    expect(queue.opts.connection).toMatchObject({
+      maxRetriesPerRequest: null,
+      enableOfflineQueue: true,
+    });
 
     await module.close();
   }, 30000);

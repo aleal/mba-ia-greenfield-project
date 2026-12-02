@@ -1,6 +1,6 @@
 # phase-03-videos — Progress
 
-**Status:** in_progress
+**Status:** completed
 **SIs:** 26/26 completed
 
 ### SI-03.1 — Infra: dependências, ffmpeg e Redis no ambiente local
@@ -254,3 +254,38 @@
   - Espera do `ready` por polling de `GET /videos/:slug` (250 ms, teto de 30 s); na prática < 1 s.
   - **Fora do escopo (pré-existente):** `npm run test:e2e` é `jest --config ./test/jest-e2e.json`, **sem** `--runInBand` (nem `maxWorkers: 1` no `jest-e2e.json`), embora o `nestjs-project/CLAUDE.md` diga que já está configurado e os Deliverables usem esse comando. Rodado sem a flag, as suítes compartilham banco/bucket em paralelo e 49 de 110 testes falham (inclusive `auth.e2e-spec.ts`); com `-- --runInBand`, 110/110. O script já estava assim no `HEAD`. Vale uma tarefa separada (adicionar `--runInBand` ao script ou `maxWorkers: 1` ao config).
   - Verificação final da fase (build, lint global, suítes completas pelos comandos dos Deliverables) não executada nesta sessão — fica para o próximo passo do `/implement`.
+
+## Ajustes pré-verificação final
+
+### Ajuste 1 — Scripts de teste com `--runInBand`
+- **Status:** completed
+- **Tests:** `npm test` 48 suítes / 461 testes e `npm run test:e2e` 12 suítes / 110 testes, ambos sem flags extras — verdes.
+- **Observations:**
+  - `package.json`: `"test": "jest --runInBand"` e `"test:e2e": "jest --config ./test/jest-e2e.json --runInBand"`. Resolve o item fora de escopo registrado no SI-03.26 (49 de 110 e2e falhando sem a flag). O comando `npm test -- --runInBand` dos Deliverables continua válido (flag repetida é inócua).
+
+### Ajuste 2 — Conexão Redis do worker (recomendação do BullMQ para `Worker`)
+- **Status:** completed
+- **Tests:** 10/10 passing nos arquivos afetados (`queue-consumer.module.spec.ts` novo — fila registrada com `maxRetriesPerRequest: null` + `enableOfflineQueue: true`; `worker.module.spec.ts` — a fila do `WorkerModule` tem a conexão de consumidor; `worker.module.integration-spec.ts` novo — `WorkerModule` real, com o Redis atrás de um proxy TCP derrubado e religado: job enfileirado com o Redis "fora" fica `waiting` e é consumido pelo mesmo worker quando o Redis volta (`skipped-stale-job`); `queue.module.spec.ts` e testes do produtor inalterados e verdes — produtor segue com `enableOfflineQueue: false`, PB-13). `tsc --noEmit` 0, ESLint limpo.
+- **Observations:**
+  - Context7: `/taskforcesh/bullmq` (sem índice para 6.7.10; doc atual) — "Going to production": `enableOfflineQueue` desligado só na `Queue`, mantido nos `Worker`s; `maxRetriesPerRequest: null` nos workers. `/nestjs/docs.nestjs.com` — override de conexão por fila no `registerQueueAsync`. No `@nestjs/bullmq` 12.0.2 instalado, o explorer cria o `Worker` com `queueOpts.connection` da fila registrada + as opções estáticas do `@Processor` (que não podem injetar `queueConfig`).
+  - Solução: `src/queue/redis-connection.ts` (`producerRedisConnection` / `consumerRedisConnection`), `QueueModule` usa a do produtor (inalterado no comportamento), e o novo `QueueConsumerModule` (`src/queue/queue-consumer.module.ts`) registra `video-processing` com a do consumidor. O `WorkerModule` importa `QueueConsumerModule` no lugar de `QueueModule` — o worker não precisava do `VideoProcessingProducer`. O e2e do pipeline passou a usar `consumerRedisConnection` na fila de consumo de teste.
+  - **Bug real confirmado (não só conformidade com a doc):** com a conexão herdada (`enableOfflineQueue: false`), durante uma queda do Redis o loop do `Worker` recebe `Stream isn't writeable and enableOfflineQueue options is false` de forma síncrona e gira (~100 mil erros/s), estrangulando o event loop — o timer de reconexão do ioredis nunca dispara e o worker não volta. Com a conexão de consumidor, o job é concluído ~0,5 s depois de o Redis voltar. Revertendo temporariamente o `WorkerModule` para `QueueModule`, o novo teste de integração trava (morto por `timeout` aos 90 s; o próprio timeout do Jest não dispara com o event loop preso) — ou seja, o teste detecta a regressão, mas falha por travamento, não por asserção.
+  - **Falha de infraestrutura simulada pela infraestrutura (instrução do usuário):** a queda do Redis é real do ponto de vista do cliente — `src/test/redis-outage-proxy.ts` é um proxy TCP no processo de teste na frente do serviço `redis` do Compose; `stop()` derruba as conexões abertas e recusa novas, `start()` volta a aceitar na mesma porta. Nenhum código da aplicação mockado e o `redis` compartilhado não é reiniciado pelo teste. O proxy escuta em `0.0.0.0` e o worker o alcança pelo hostname do container (`os.hostname()`), não por `localhost`. Um `CLIENT KILL` nas conexões do worker não serviu para o teste: a reconexão é imediata e as duas configurações sobrevivem — só uma janela de indisponibilidade distingue.
+  - Smoke no container real: após `docker compose restart redis`, um job fantasma na fila `video-processing` foi consumido pelo `video-worker` (`completed`, `skipped-stale-job`), sem nenhum `isn't writeable` no log.
+
+### Ajuste 3 — Documentação de IA (CLAUDE.md da raiz e do nestjs-project)
+- **Status:** completed
+- **Tests:** no tests (documentação) — cada arquivo, comando, variável e comportamento citado foi conferido no código, no `compose.yaml`, no `.env.example` e no `package.json`.
+- **Observations:**
+  - Raiz: fila = BullMQ sobre Redis 7.4 (serviço `redis`); worker = serviço `video-worker`, entrypoint `nestjs-project/src/worker/main.ts`, ffprobe/ffmpeg; API presigna URLs (bytes não passam por ela); storage = MinIO local (`minio`). Corrigidas também duas afirmações que não batiam com o código: a lista de módulos citava `comments` (inexistente) e o banco citava comments/likes (não implementados).
+  - nestjs-project: seções novas "Videos" (módulo e arquivos, tabela de endpoints com método/path/status/auth, ciclo de status), "Object storage" (Chainguard, `storage-init`, buckets app/teste, chaves, endpoints interno/público, TTLs) e "Queue" (nome, job, payload, job id, retries/backoff, lock, produtor/consumidor e conexões); "Video worker" ampliado (ffprobe/ffmpeg, regras de remux/transcode/thumbnail, processor, conexão Redis); "Test execution" e lista de comandos corrigidos (scripts já com `--runInBand`, `test:integration`, `openapi:export`, infraestrutura real, simulação de falhas). Os serviços novos do Compose já estavam listados e continuam corretos.
+  - **Fora do escopo:** `docs/diagrams/software-arch.mermaid` ainda tem `ContainerQueue(queue, "Message Queue", "TBD", ...)` — vale uma tarefa `docs/*` separada para alinhar o diagrama.
+
+## Verificação final (dentro do container `nestjs-api`)
+
+- `npm run build` → exit 0
+- `npm test` (`jest --runInBand`) → 48 suítes / 461 testes, todos passando (17,8 s)
+- `npm run test:e2e` (`jest --config ./test/jest-e2e.json --runInBand`) → 12 suítes / 110 testes, todos passando (19,3 s), sem handles abertos
+- `npx tsc --noEmit` → exit 0
+- `npm run lint` → exit 0, sem warnings/erros, sem arquivos alterados pelo `--fix`
+- Deliverables por SI: SIs 03.1–03.26 `completed` acima.

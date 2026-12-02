@@ -10,6 +10,7 @@ import request from 'supertest';
 import type { App } from 'supertest/types';
 import storageConfig from '../src/config/storage.config';
 import workerConfig from '../src/config/worker.config';
+import { consumerRedisConnection } from '../src/queue/redis-connection';
 import { VIDEO_PROCESSING_QUEUE } from '../src/queue/video-processing.constants';
 import { cleanAllTables } from '../src/test/create-test-data-source';
 import {
@@ -53,7 +54,7 @@ async function startWorker(scratchDir: string): Promise<{
   close: () => Promise<void>;
 }> {
   const consumerQueue = new Queue(VIDEO_PROCESSING_QUEUE, {
-    connection: testRedisConnection(),
+    connection: consumerRedisConnection(testRedisConnection()),
     prefix: TEST_QUEUE_PREFIX,
   });
   const module = await Test.createTestingModule({ imports: [WorkerModule] })

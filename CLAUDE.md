@@ -10,7 +10,7 @@ More info in the project overview: [docs/project-plan.md](docs/project-plan.md)
 
 This is a monorepo with two main areas:
 
-- `nestjs-project/` — Backend API (NestJS 11, TypeScript, Express). Contains modules for users, channels, videos, comments, etc.
+- `nestjs-project/` — Backend (NestJS 11, TypeScript, Express): the HTTP API (modules for auth, users, channels, videos, storage, queue, mail) and the video worker, a second process of the same codebase (`src/worker/main.ts`). See `nestjs-project/CLAUDE.md`.
 - `docs/` — Project documentation, architecture diagrams, and planning.
 - `next-frontend/` (Next.js) — not yet initialized
 
@@ -19,11 +19,11 @@ This is a monorepo with two main areas:
 See `docs/diagrams/software-arch.mermaid` for the full diagram. Key containers:
 
 - **Frontend** (Next.js) → calls API via REST, streams from Object Storage
-- **API** (Nest.js) → business rules, auth, reads/writes DB, uploads to storage, publishes jobs to queue, sends emails
-- **Video Worker** (FFmpeg) → consumes jobs from queue, processes videos, updates DB and storage
-- **Database** (PostgreSQL) → users, channels, videos, comments, likes
-- **Object Storage** (S3/MinIO) → video files and thumbnails
-- **Message Queue** (TBD) → video processing job queue
+- **API** (Nest.js, Compose service `nestjs-api`) → business rules, auth, reads/writes DB, presigns storage URLs (clients upload video parts and stream/download directly from storage — the bytes never pass through the API), publishes jobs to the queue, sends emails
+- **Video Worker** (Nest.js application context + ffprobe/ffmpeg, Compose service `video-worker`, entrypoint `nestjs-project/src/worker/main.ts`) → consumes `video-processing` jobs, probes the original, writes `playback.mp4` + `thumbnail.jpg` to storage, moves the video to `ready`/`failed` in the DB
+- **Database** (PostgreSQL) → users, channels, videos (comments and likes are not implemented yet)
+- **Object Storage** (S3 API; MinIO locally, Compose service `minio`) → video originals, playback files and thumbnails
+- **Message Queue** (BullMQ on Redis 7.4, Compose service `redis`) → `video-processing` job queue between the API (producer) and the worker (consumer)
 - **Email Service** (SMTP) → account confirmation and password recovery
 
 ## Docker Networking

@@ -2,7 +2,7 @@ import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { Channel } from '../channels/entities/channel.entity';
 import { rootConfigModule, rootTypeOrmModule } from '../config/root-imports';
-import { QueueModule } from '../queue/queue.module';
+import { QueueConsumerModule } from '../queue/queue-consumer.module';
 import { StorageModule } from '../storage/storage.module';
 import { User } from '../users/entities/user.entity';
 import { VideoStateModule } from '../videos/video-state.module';
@@ -24,7 +24,7 @@ import { VideoProcessor } from './video.processor';
     TypeOrmModule.forFeature([Channel, User]),
     VideoStateModule,
     StorageModule,
-    QueueModule,
+    QueueConsumerModule,
   ],
   providers: [ScratchDirService, VideoProcessor],
 })
