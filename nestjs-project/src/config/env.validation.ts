@@ -21,4 +21,30 @@ export const envValidationSchema = Joi.object({
   MAIL_PORT: Joi.number().default(1025),
   MAIL_FROM: Joi.string().default('"StreamTube" <noreply@streamtube.com>'),
   SWAGGER_ENABLED: Joi.string().valid('true', 'false').default('false'),
+  S3_ENDPOINT: Joi.string().uri().required(),
+  S3_PUBLIC_ENDPOINT: Joi.string().uri().required(),
+  S3_REGION: Joi.string().required(),
+  S3_ACCESS_KEY_ID: Joi.string().required(),
+  S3_SECRET_ACCESS_KEY: Joi.string().required(),
+  S3_BUCKET: Joi.string().required(),
+  S3_FORCE_PATH_STYLE: Joi.string().valid('true', 'false').default('false'),
+  UPLOAD_PART_URL_TTL_SECONDS: Joi.number()
+    .integer()
+    .min(60)
+    .max(604800)
+    .default(3600),
+  DELIVERY_URL_TTL_SECONDS: Joi.number()
+    .integer()
+    .positive()
+    .max(604800)
+    .default(3600),
+  WORKER_SCRATCH_DIR: Joi.string().required(),
+  WORKER_INPUT_URL_TTL_SECONDS: Joi.number()
+    .integer()
+    .positive()
+    .max(604800)
+    .default(21600),
+  QUEUE_ENQUEUE_TIMEOUT_MS: Joi.number().integer().positive().default(5000),
+  REDIS_HOST: Joi.string().default('redis'),
+  REDIS_PORT: Joi.number().port().default(6379),
 });
