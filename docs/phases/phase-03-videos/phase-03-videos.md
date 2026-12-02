@@ -5,8 +5,8 @@ test_specs_aware: true
 sources_mtime:
   docs/phases/phase-03-videos/context.md: "2026-12-01T21:36:15-03:00"
   docs/phases/phase-03-videos/library-refs.md: "2026-12-01T21:36:15-03:00"
-  docs/decisions/technical-decisions-phase-03-videos.md: "2026-12-01T21:31:24-03:00"
-  docs/decisions/technical-decisions-minio-local-image-chainguard.md: "2026-12-01T21:31:24-03:00"
+  docs/decisions/technical-decisions-phase-03-videos.md: "2026-12-02T14:59:26-03:00"
+  docs/decisions/technical-decisions-minio-local-image-chainguard.md: "2026-12-02T14:59:26-03:00"
   docs/decisions/technical-decisions-openapi-docs-nestjs.md: "2026-12-01T15:52:26-03:00"
 ---
 
@@ -188,7 +188,7 @@ Entregar no `nestjs-project` o serviço de armazenamento de arquivos (vídeos e 
 **Technical actions:**
 
 1. Criar `src/storage/storage.module.ts` — dois `S3Client` a partir de `storageConfig`: o **interno** (`S3_ENDPOINT`), usado em toda chamada da API e do worker, e o **público** (`S3_PUBLIC_ENDPOINT`), usado **só** para assinar URLs entregues a clientes; ambos com `region`, credenciais e `forcePathStyle` (per `phase-03-videos/TD-04` e revisão AMB-8; library-refs `@aws-sdk/client-s3`).
-2. Criar `src/storage/storage.errors.ts` — erros tipados e o mapeador do SDK: `NoSuchUpload` → `MultipartUploadNotFoundError`; `InvalidPart` / `InvalidPartOrder` → `InvalidMultipartPartsError`; `NotFound` / `NoSuchKey` → `StorageObjectNotFoundError`; qualquer outro erro ou falha de rede → `StorageUnavailableError` carregando o erro original só para log (per `phase-03-videos/TD-02`, revisões AMB-11 e P-3; `phase-03-videos/TD-04`, revisão P-3).
+2. Criar `src/storage/storage.errors.ts` — erros tipados e o mapeador do SDK: `NoSuchUpload` → `MultipartUploadNotFoundError`; `InvalidPart` / `InvalidPartOrder` / `EntityTooSmall` → `InvalidMultipartPartsError`; `NotFound` / `NoSuchKey` → `StorageObjectNotFoundError`; qualquer outro erro ou falha de rede → `StorageUnavailableError` carregando o erro original só para log (per `phase-03-videos/TD-02`, revisões AMB-11, P-3 e EntityTooSmall; `phase-03-videos/TD-04`, revisão P-3).
 3. Criar `src/storage/storage.service.ts` com as operações de multipart pelo cliente interno: `createMultipartUpload(key, contentType)` → `uploadId`; `listParts(key, uploadId)` agregando **todas as páginas** do `ListParts` em `{ partNumber, etag, sizeBytes }[]`; `probeUpload(key, uploadId)` = `ListParts` com `MaxParts: 1`; `completeMultipartUpload(key, uploadId, parts)` (per `phase-03-videos/TD-02`, revisões AMB-10, PB-2, PB-7; library-refs `@aws-sdk/client-s3`).
 
 **Tests:**
@@ -1003,14 +1003,14 @@ Conclui o upload. Ordem fixa: `CompleteMultipartUpload` → `HeadObject` (tamanh
 
 **Error responses:**
 - 400 VALIDATION_ERROR: corpo fora das regras acima
-- 400 INVALID_UPLOAD_PARTS: S3 rejeitou o `parts[]` (`InvalidPart` / `InvalidPartOrder`); vídeo continua `draft`
+- 400 INVALID_UPLOAD_PARTS: S3 rejeitou o `parts[]` (`InvalidPart` / `InvalidPartOrder` / `EntityTooSmall`); vídeo continua `draft`
 - 401: sem token válido
 - 404 VIDEO_NOT_FOUND: vídeo inexistente ou de outro canal
 - 409 VIDEO_NOT_IN_UPLOAD: vídeo fora de `draft`; `NoSuchUpload` com o vídeo relido fora de `draft`; perdedor do update condicional; objeto sumiu com o vídeo relido fora de `draft`
 - 410 UPLOAD_EXPIRED: `NoSuchUpload` (ou objeto sumido) com o vídeo em `draft` e o objeto original ausente; vídeo continua `draft`
 - 422 INVALID_SIZE: tamanho real > 10 GiB ou ≠ `sizeBytes` declarado; vídeo vai para `failed` com `INVALID_SIZE`
 - 422 INVALID_CONTENT: assinatura fora da allowlist; vídeo vai para `failed` com `INVALID_CONTENT`
-- 503 STORAGE_UNAVAILABLE: erro de storage **antes** da transição (`CompleteMultipartUpload` fora de `NoSuchUpload`/`InvalidPart*`, `HeadObject`, leitura da assinatura); estado inalterado, o cliente repete o complete
+- 503 STORAGE_UNAVAILABLE: erro de storage **antes** da transição (`CompleteMultipartUpload` fora de `NoSuchUpload`/`InvalidPart*`/`EntityTooSmall`, `HeadObject`, leitura da assinatura); estado inalterado, o cliente repete o complete
 - 503 QUEUE_UNAVAILABLE: `add` do job falhou ou estourou `QUEUE_ENQUEUE_TIMEOUT_MS`; vídeo fica `failed` + `PROCESSING_ERROR`
 
 ---
@@ -1101,7 +1101,7 @@ Envelope herdado: `{ statusCode, error, message }`, com o código de domínio em
 | VIDEO_NOT_FOUND | 404 | Qualquer rota `/videos/:slug` com vídeo inexistente ou de outro canal (per `phase-03-videos/TD-10`, revisão PB-3) |
 | VIDEO_NOT_IN_UPLOAD | 409 | Listagem de partes, URLs de partes ou complete com vídeo fora de `draft`; `NoSuchUpload` resolvido como consumido por concorrente (revisões IC-5/IC-6); perdedor do update condicional do complete (per `phase-03-videos/TD-02`, revisões AMB-11, IC-5, IC-6, IC-8) |
 | UPLOAD_EXPIRED | 410 | `NoSuchUpload` com o vídeo em `draft` e o objeto original ausente; vídeo continua `draft` (per `phase-03-videos/TD-02`, revisões AMB-11 e IC-6) |
-| INVALID_UPLOAD_PARTS | 400 | S3 rejeitou o `parts[]` do complete (`InvalidPart` / `InvalidPartOrder`); vídeo continua `draft` (per `phase-03-videos/TD-02`, revisão AMB-11) |
+| INVALID_UPLOAD_PARTS | 400 | S3 rejeitou o `parts[]` do complete (`InvalidPart` / `InvalidPartOrder` / `EntityTooSmall` — parte que não é a última com menos de 5 MiB); vídeo continua `draft` (per `phase-03-videos/TD-02`, revisões AMB-11 e EntityTooSmall) |
 | INVALID_SIZE | 422 | Complete: tamanho real do objeto > 10 GiB ou ≠ `sizeBytes` declarado; vídeo → `failed` + `INVALID_SIZE` (per `phase-03-videos/TD-02`, revisão IC-3; `phase-03-videos/TD-11`, revisão IC-3) |
 | INVALID_CONTENT | 422 | Complete: assinatura do container nos primeiros 4 KB fora da allowlist; vídeo → `failed` + `INVALID_CONTENT` (per `phase-03-videos/TD-13`, revisão P-4; `phase-03-videos/TD-11`, revisão IC-2) |
 | VIDEO_NOT_REPROCESSABLE | 409 | Reprocess de vídeo fora de `failed` + `PROCESSING_ERROR`, inclusive perdedor de chamada concorrente (per `phase-03-videos/TD-11`, revisão IC-2; `phase-03-videos/TD-12`, revisão AMB-12) |
