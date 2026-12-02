@@ -4,9 +4,9 @@ name: phase-03-videos
 status: clean
 issue_count: 0
 sources_mtime:
-  docs/phases/phase-03-videos/context.md: "2026-12-01T21:36:15-03:00"
-  docs/decisions/technical-decisions-phase-03-videos.md: "2026-12-01T21:31:24-03:00"
-  docs/decisions/technical-decisions-minio-local-image-chainguard.md: "2026-12-01T21:31:24-03:00"
+  docs/phases/phase-03-videos/context.md: "2026-12-02T15:10:33-03:00"
+  docs/decisions/technical-decisions-phase-03-videos.md: "2026-12-02T14:59:26-03:00"
+  docs/decisions/technical-decisions-minio-local-image-chainguard.md: "2026-12-02T14:59:26-03:00"
 issues:
   - id: OQ-16
     status: resolved
@@ -218,6 +218,8 @@ _None._
 ### UI Coverage Gaps
 
 _None._ _(`## UI Inventory` absent — check not applicable.)_
+
+_Iteration 24:_ context.md was regenerated after the final sync (Decisions Index summaries rewritten, neighbor/sequencing lines trimmed). The only new decision content is the 2026-12-02 TD-02 revision: `EntityTooSmall` on `CompleteMultipartUpload` → 400 `INVALID_UPLOAD_PARTS`, video stays `draft`, and the error is removed from the P-3 503 list. It agrees with the rest of the set. (1) S3 leaves the multipart open after `EntityTooSmall`, so the `upload_id` is still live. The client can call `GET …/upload/parts`, request fresh part URLs and re-send the bad parts, as with `InvalidPart*`. (2) It can't happen on the IC-8 resume path, because `parts[]` is ignored there and `CompleteMultipartUpload` already succeeded. (3) It doesn't conflict with the AMB-5 / TD-14 single-part test: S3 only rejects non-last parts under 5 MiB. (4) TD-11's state machine and code set don't change. No new IC/AMB/MD/DG/ICC/OQ. UI Inventory is absent (`ui_in_scope: false`), so UIG-N and the Decisão #29 contract-sync check don't apply. Only one phase-scope doc covers NN=3, so Check 8 is skipped. All notes from iterations 17–23 still apply. One small item for `/plan-build`: add an `EntityTooSmall` case to the complete SI's error-mapping test, next to `InvalidPart` / `InvalidPartOrder`.
 
 _Iteration 23:_ I checked the OQ-16 resolution. `minio-local-image-chainguard/TD-01` is decided (A, `cgr.dev/chainguard/minio` pinned by digest, MinIO `RELEASE.2026-11-23T00-10-37Z`), and `phase-03-videos/TD-05` is now `superseded-by`. That TD is neither pending nor decided, so it raises no OQ. The storage capability stays covered by TD-03/TD-04/TD-14/TD-15 and the new TD-01. The `storage-init` bootstrap (`amazon/aws-cli` 2.x tag, `create-bucket` against `http://minio:9000`, `service_healthy` → `service_completed_successfully`, no app-side bucket creation) moved over unchanged, and it agrees with TD-04 PB-8 (`S3_BUCKET=streamtube-videos`), TD-12 (lifecycle owned by infra) and TD-14 (test bucket created by the tests). No new contradiction and no conflict with inherited TDs. Three notes for `/plan-build`, none of them an issue: (1) a few active revisions still point to the superseded TD-05 in their text. TD-04 PB-8 says "`storage-init` da revisão de TD-05", and TD-12's local-expiry revision and its PB-8 revision say "release de 2025-09 / revisão PB-8 de TD-05". The new TD-01's "Not carried over" paragraph already says how to read them: the `MINIO_API_STALE_UPLOADS_EXPIRY` check runs against the Chainguard digest, and `storage-init` comes from the new TD-01. The OQ-16 resolution chose not to add a TD-12 revision for this, so cite `minio-local-image-chainguard/TD-01` in those SIs, not TD-05. (2) `## Capability Coverage` still lists TD-05 under "Serviço de armazenamento". Ignore it when attaching TDs to SIs. (3) Chainguard images are minimal, often with no shell, `curl` or `mc`. `storage-init` depends on `minio` being `service_healthy`, so the SI that writes the MinIO `healthcheck` must use a command that exists in the pinned digest, and the Compose smoke should confirm it. Same goes for the `server /data` command and the `MINIO_API_STALE_UPLOADS_EXPIRY=48h` env on that digest.
 
