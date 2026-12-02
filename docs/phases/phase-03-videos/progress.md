@@ -1,7 +1,7 @@
 # phase-03-videos — Progress
 
 **Status:** in_progress
-**SIs:** 9/26 completed
+**SIs:** 15/26 completed
 
 ### SI-03.1 — Infra: dependências, ffmpeg e Redis no ambiente local
 - **Status:** completed
@@ -86,34 +86,59 @@
   - **Infra do host:** comandos `docker compose exec` tiveram travamentos intermitentes nesta sessão (lint de 4 arquivos > 5 min, uma execução da suíte de storage reportada com 947 s, que roda em ~1,7 s). Não foram reproduzíveis e não vêm do código.
 
 ### SI-03.10 — Implementar o canal do usuário e as transições condicionais do vídeo
-- **Status:** pending
-- **Tests:** —
-- **Observations:** none
+- **Status:** completed
+- **Tests:** 28/28 passing (channels.service.integration-spec.ts — 7, 2 novos de `findByUserId`; video-state.service.integration-spec.ts — 21 contra o Postgres real, inclusive corrida de duas chamadas concorrentes em `startProcessingFromDraft` e `startReprocessing`)
+- **Observations:**
+  - Context7 indisponível nesta sessão (timeout de ~16 min e depois `ECONNRESET`); a API do TypeORM 0.3.28 foi conferida nas tipagens instaladas (`UpdateQueryBuilder.set` aceita `() => string`, `returning(string[])`, `UpdateResult.raw`/`affected`).
+  - Transições implementadas com `createQueryBuilder().update(Video)…where(estado de origem)`; as que devolvem a tentativa usam `RETURNING processing_attempt` (linhas em `UpdateResult.raw` no Postgres), as demais devolvem `affected === 1`.
+  - `createDraft` usa `insert` (não `save`, que faria um SELECT pelo id) e traduz a unique violation em `slug` para `VideoSlugConflictError` (`src/videos/video-state.errors.ts`), consumido pelo retry do initiate (SI-03.12). Helper `isPgUniqueViolationOnColumn` criado em `src/common/database/pg-errors.ts`; o `ChannelsService` ainda tem uma cópia privada equivalente — trocar pelo helper compartilhado é tarefa separada (fora do escopo).
+  - Tipos de entrada exportados pelo serviço: `CreateDraftInput`, `VideoReadyMetadata`, `VideoOutputKeys`, `DraftRejectionCode`, `ProcessingFailureCode` (os dois últimos restringem os códigos por transição).
+  - Testes rodados diretamente no container com saída filtrada, em vez de um subagente, para economizar contexto.
 
 ### SI-03.11 — Criar gerador de slug e detector de assinatura de container
-- **Status:** pending
-- **Tests:** —
-- **Observations:** none
+- **Status:** completed
+- **Tests:** 18/18 passing (video-slug.util.spec.ts — 2; container-signature.util.spec.ts — 16: fixtures `h264-aac.mp4`/`audio-only.m4a` → ISO-BMFF, `vp9-opus.webm` → Matroska/WebM, `not-video.pdf`/`image.jpg` → `null`, mais buffers sintéticos por regra)
+- **Observations:**
+  - `generateVideoSlug` = `randomBytes(8).toString('base64url')` (8 bytes → exatamente 11 caracteres, sem padding).
+  - `detectContainer` devolve um `VideoContainer` (`matroska-webm` | `iso-bmff` | `quicktime-legacy`) ou `null`; `CONTAINER_SIGNATURE_HEAD_BYTES = 4096` exportado para a leitura de faixa do complete (SI-03.16).
 
 ### SI-03.12 — Endpoint POST /videos (initiate)
-- **Status:** pending
-- **Tests:** —
-- **Observations:** none
+- **Status:** completed
+- **Tests:** 25/25 passing (videos.service.spec.ts — 9 unit; dto/video-response.dto.spec.ts — 6 unit; videos.module.spec.ts — 1 compilação; videos.service.integration-spec.ts — 2 contra Postgres + MinIO reais; test/videos-initiate.e2e-spec.ts — 7 E2E, cenários 1.1–1.7 do spec `videos-initiate.plan.md`)
+- **Observations:**
+  - **Storage fora simulado pela infraestrutura** (instrução do usuário): no E2E e no teste de integração, o provider `STORAGE_S3_CLIENT.INTERNAL` é sobrescrito por um `S3Client` real em `UNREACHABLE_S3_ENDPOINT` (`http://unreachable-host:9`) → `getaddrinfo ENOTFOUND` real → `StorageUnavailableError` → `503 STORAGE_UNAVAILABLE`, sem linha criada. Nenhum código da aplicação mockado.
+  - Helper compartilhado dos E2E de vídeo: `test/videos-e2e.helpers.ts` — `createVideosE2eApp({ internalS3Client? })` (AppModule + config global do `main.ts`, bucket `TEST_BUCKET`, fila `video-processing` sobrescrita por uma `Queue` real sob `TEST_QUEUE_PREFIX`), `createAuthenticatedUser` (usuário + canal via `UsersService.createUserWithChannel`, access token assinado pelo `JwtService` da aplicação, verificado pelo guard global real) e `openMultipartUploads`.
+  - Throttle: `@Throttle({ default: { limit: 120, ttl: 60_000 } })` na classe (`src/videos/videos.throttle.ts`), sobrescrevendo o throttler `default` global (10/60 s). No `@nestjs/throttler` 6.5 o contador é por handler; o E2E 1.7 usa corpos inválidos (o guard conta antes do `ValidationPipe`) para não abrir 120 sessões multipart.
+  - `VideosService.initiate`: canal via `findByUserId` (usuário sem canal → `Error` interno/500, invariante de phase-02), `id` por `randomUUID()` antes do insert, `CreateMultipartUpload` antes do insert, colisão de slug → `VideoSlugConflictError` → novo slug com o mesmo `id`, até `MAX_SLUG_ATTEMPTS = 5`. Detalhe do erro de storage só no log (`Logger.error` com o id do vídeo e a chave).
+  - Constantes/regras em `src/videos/videos.constants.ts` (`UPLOAD_PART_SIZE_BYTES`, `MAX_VIDEO_SIZE_BYTES`, allowlists, `originalKeyFor`, `totalPartsFor`); resposta do `201` em `InitiateVideoResponse` / `UploadSessionResponse` (`dto/initiate-video-response.dto.ts`).
+  - O `VideosModule` importa `QueueModule` desde já (conforme o plano), embora o initiate não enfileire — o `AppModule` passa a abrir conexão com o Redis.
 
 ### SI-03.13 — Endpoint GET /videos/:slug (status do dono)
-- **Status:** pending
-- **Tests:** —
-- **Observations:** none
+- **Status:** completed
+- **Tests:** 8/8 passing (videos.service.spec.ts — 4 novos de `getOwned`: vídeo ausente, vídeo de outro canal, usuário sem canal → `VideoNotFoundException`, busca escopada pelo canal; test/videos-status.e2e-spec.ts — 4 E2E, cenários 1.1–1.4 do spec `videos-status.plan.md`). Regressão: videos.service.spec.ts 13/13 e videos-initiate.e2e-spec.ts 7/7.
+- **Observations:**
+  - `VideosService.getStatus(userId, slug)` faz o `toVideoResponse(getOwned(...))`, para o controller não conter transformação (regra de layer separation); `getOwned` fica público para as próximas rotas `/videos/:slug`.
+  - Usuário autenticado sem canal → `404 VIDEO_NOT_FOUND` no `getOwned` (no initiate continua sendo erro interno, porque lá o canal é obrigatório para criar).
+  - Helpers E2E ampliados: `VALID_INITIATE_BODY` e `initiateVideo(app, user, body?)` em `test/videos-e2e.helpers.ts`. Estados `ready`/`failed` dos cenários 1.2/1.3 são montados com update direto na linha criada pelo initiate.
 
 ### SI-03.14 — Endpoint GET /videos/:slug/upload/parts
-- **Status:** pending
-- **Tests:** —
-- **Observations:** none
+- **Status:** completed
+- **Tests:** 25/25 passing (videos.service.spec.ts — 11 novos: 4 ramos da regra IC-6 em `resolveMissingUpload` + 7 de `listUploadedParts`, inclusive mapeamento `StorageUnavailableError` → `StorageUnavailableException`; videos.service.integration-spec.ts — 3 novos contra MinIO real: partes enviadas, upload abortado → `UploadExpiredException` com o vídeo em `draft`, upload já concluído → `VideoNotInUploadException`; test/videos-upload-parts.e2e-spec.ts — 7 E2E, cenários 1.1–1.5 do spec `videos-upload-parts.plan.md`; mais 4 já existentes de `getOwned` reexecutados)
+- **Observations:**
+  - **Storage fora simulado pela infraestrutura** no cenário 1.5: o rascunho é criado na app saudável e a listagem roda numa segunda app com `STORAGE_S3_CLIENT.INTERNAL` → `http://unreachable-host:9` (erro de DNS real) → `503 STORAGE_UNAVAILABLE`; o vídeo continua `draft`.
+  - Cenário 1.1 do spec pede as URLs via `POST /videos/:slug/upload/part-urls`, rota do SI-03.15. Neste SI as partes são pré-assinadas pelo `StoragePresignerService` da app (mesmo presigner público que a rota usa) e enviadas por `sendPresignedRequest`; o teste passa a usar a rota no SI-03.15.
+  - `resolveMissingUpload` devolve o `ObjectHead` do original quando ele está presente ("consumido por complete concorrente"), para o complete retomado (SI-03.16) seguir do tamanho em diante; listagem e URLs de partes convertem esse resultado em `VideoNotInUploadException`. Vídeo relido inexistente → `VideoNotFoundException`.
+  - Tratamento de erro de storage centralizado em `rethrowStorageFailure` (log com id do vídeo + chave + erro original; `StorageUnavailableError` → `StorageUnavailableException`; demais erros propagam); `withStorage` do initiate passou a usá-lo.
 
 ### SI-03.15 — Endpoint POST /videos/:slug/upload/part-urls
-- **Status:** pending
-- **Tests:** —
-- **Observations:** none
+- **Status:** completed
+- **Tests:** 13/13 passing (videos.service.spec.ts — 7 novos de `getPartUrls`: limite de `totalParts`, ordem das checagens posse → `draft` → limite → storage, `NoSuchUpload` delegado à regra IC-6 (ausente → 410, consumido → 409, sem assinar), falha de rede → 503; videos.service.integration-spec.ts — 1 novo contra MinIO real: URL com origem `S3_PUBLIC_ENDPOINT` aceita o `PUT` pelo helper de `Host` preservado e a parte aparece na listagem; test/videos-upload-part-urls.e2e-spec.ts — 5 E2E, cenários 1.1–1.5 do spec `videos-upload-part-urls.plan.md`). Rodada de regressão ao fim do lote: `src/videos` + `src/channels` + `openapi-export.integration-spec.ts` 131/131; E2E `videos-*` + `swagger.e2e-spec.ts` 29/29.
+- **Observations:**
+  - **Conflito plano × regra, seguido o plano:** o número de parte acima de `totalParts` lança `BadRequestException` do service (ação técnica 2 do SI), contrariando `nestjs-services.md` ("never throw NestJS HTTP exceptions from services"). Mantido porque o plano exige o `400 VALIDATION_ERROR` do filtro existente; a alternativa seria uma exceção de domínio `VALIDATION_ERROR` — vale decidir num ajuste de plano.
+  - `test/videos-upload-parts.e2e-spec.ts` (cenário 1.1 do SI-03.14) passou a obter as URLs pela rota `POST /videos/:slug/upload/part-urls`, como pede o spec; no SI-03.14 ele usava o `StoragePresignerService` direto porque a rota ainda não existia.
+  - `VideosService` passou a injetar `StoragePresignerService` (exportado pelo `StorageModule`, sem mudança de módulo). A assinatura usa `withStorage`, então uma falha de assinatura mapeada para `StorageUnavailableError` também vira `503`.
+  - `MAX_PART_URLS_PER_REQUEST = 100` em `videos.constants.ts`; DTO com `@ArrayMinSize(1)`, `@ArrayMaxSize(100)`, `@ArrayUnique()`, `@IsInt/@Min(1, { each: true })`.
+  - Final do lote SI-03.10–SI-03.15: suíte completa, `npm run lint` global e `openapi.json` (SI-03.21) ainda não rodados/regenerados — ficam para os próximos lotes / verificação final.
 
 ### SI-03.16 — Implementar a fase de storage do complete (multipart, retomada, tamanho e assinatura)
 - **Status:** pending
