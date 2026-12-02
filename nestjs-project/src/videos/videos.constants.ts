@@ -23,6 +23,9 @@ export const ALLOWED_VIDEO_CONTENT_TYPES = [
 export const VIDEO_TITLE_MAX_LENGTH = 100;
 
 /** Most part URLs signed by one `part-urls` request. */
+/** Highest part number S3 accepts in a multipart upload. */
+export const MAX_UPLOAD_PART_NUMBER = 10000;
+
 export const MAX_PART_URLS_PER_REQUEST = 100;
 
 /** Slug collisions tolerated before the initiate gives up. */

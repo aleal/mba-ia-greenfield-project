@@ -117,6 +117,9 @@ describe('POST /videos/:slug/upload/part-urls (e2e)', () => {
       const res = await requestPartUrls(video.slug, { partNumbers });
       expect(res.status).toBe(400);
       expect(bodyOf<ErrorResponseBody>(res).error).toBe('VALIDATION_ERROR');
+      // Same envelope for ValidationPipe rejections and the domain exception
+      // raised for a part number above totalParts.
+      expect(Array.isArray(bodyOf<ErrorResponseBody>(res).message)).toBe(true);
     }
   });
 

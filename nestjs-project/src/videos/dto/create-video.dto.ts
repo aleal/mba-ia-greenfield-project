@@ -1,3 +1,4 @@
+import { ApiProperty } from '@nestjs/swagger';
 import {
   IsIn,
   IsInt,
@@ -21,6 +22,9 @@ const ALLOWED_EXTENSION_PATTERN = new RegExp(
 
 export class CreateVideoDto {
   /** Video title (1–100 characters). */
+  // The swagger plugin only reads literal bounds; the constant-based maximum
+  // is declared here from the same constant the validator uses.
+  @ApiProperty({ maxLength: VIDEO_TITLE_MAX_LENGTH })
   @IsString()
   @Length(1, VIDEO_TITLE_MAX_LENGTH)
   title: string;
@@ -40,6 +44,7 @@ export class CreateVideoDto {
   contentType: (typeof ALLOWED_VIDEO_CONTENT_TYPES)[number];
 
   /** File size in bytes (1 to 10737418240). */
+  @ApiProperty({ maximum: MAX_VIDEO_SIZE_BYTES })
   @IsInt()
   @Min(1)
   @Max(MAX_VIDEO_SIZE_BYTES)

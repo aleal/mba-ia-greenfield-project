@@ -9,6 +9,25 @@ export class VideoNotFoundException extends DomainException {
   }
 }
 
+/**
+ * Request validation that depends on the stored video (part number above
+ * the video's `totalParts`), so the `ValidationPipe` cannot catch it. Answered
+ * with the same `400 VALIDATION_ERROR` envelope (`message` as a list).
+ */
+export class PartNumberOutOfRangeException extends DomainException {
+  constructor(totalParts: number) {
+    super(
+      'VALIDATION_ERROR',
+      400,
+      `partNumbers must be at most ${totalParts} (totalParts of the video)`,
+    );
+  }
+
+  override get responseMessage(): string[] {
+    return [this.message];
+  }
+}
+
 export class VideoNotInUploadException extends DomainException {
   constructor() {
     super('VIDEO_NOT_IN_UPLOAD', 409, 'Video is not accepting uploads');

@@ -1,4 +1,8 @@
-import { ListMultipartUploadsCommand, type S3Client } from '@aws-sdk/client-s3';
+import {
+  ListMultipartUploadsCommand,
+  PutObjectCommand,
+  type S3Client,
+} from '@aws-sdk/client-s3';
 import { getQueueToken } from '@nestjs/bullmq';
 import { type INestApplication, ValidationPipe } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
@@ -6,6 +10,8 @@ import { Test } from '@nestjs/testing';
 import { ThrottlerStorage, ThrottlerStorageService } from '@nestjs/throttler';
 import { Queue } from 'bullmq';
 import { randomUUID } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import supertest from 'supertest';
 import type request from 'supertest';
 import type { App } from 'supertest/types';
@@ -13,13 +19,22 @@ import { DataSource } from 'typeorm';
 import { AppModule } from '../src/app.module';
 import { DomainExceptionFilter } from '../src/common/filters/domain-exception.filter';
 import { ValidationExceptionFilter } from '../src/common/filters/validation-exception.filter';
+import queueConfig from '../src/config/queue.config';
 import storageConfig from '../src/config/storage.config';
 import { VIDEO_PROCESSING_QUEUE } from '../src/queue/video-processing.constants';
 import { STORAGE_S3_CLIENT } from '../src/storage/storage.constants';
-import { TEST_QUEUE_PREFIX, testRedisConnection } from '../src/test/queue';
+import {
+  TEST_QUEUE_PREFIX,
+  testRedisConnection,
+  UNREACHABLE_REDIS,
+} from '../src/test/queue';
 import { TEST_BUCKET } from '../src/test/storage';
 import { UsersService } from '../src/users/users.service';
 import type { InitiateVideoResponse } from '../src/videos/dto/initiate-video-response.dto';
+import {
+  Video,
+  VideoProcessingStatus,
+} from '../src/videos/entities/video.entity';
 
 export interface ErrorResponseBody {
   statusCode: number;
@@ -44,10 +59,13 @@ export interface VideosE2eApp {
  * test bucket and to a queue under the per-run test prefix, so no application
  * bucket or Redis key is touched. `internalS3Client` replaces the internal S3
  * client (e.g. one on `UNREACHABLE_S3_ENDPOINT`) to simulate the storage
- * being down with a real network error.
+ * being down with a real network error. `redisUnreachable` points the queue
+ * config at an address with nothing listening, so the application's own
+ * `QueueModule` builds a producer queue that fails for real (the returned
+ * `queue` stays on the healthy Redis, for assertions).
  */
 export async function createVideosE2eApp(
-  options: { internalS3Client?: S3Client } = {},
+  options: { internalS3Client?: S3Client; redisUnreachable?: boolean } = {},
 ): Promise<VideosE2eApp> {
   const queue = new Queue(VIDEO_PROCESSING_QUEUE, {
     connection: { ...testRedisConnection(), enableOfflineQueue: false },
@@ -57,9 +75,15 @@ export async function createVideosE2eApp(
 
   let builder = Test.createTestingModule({ imports: [AppModule] })
     .overrideProvider(storageConfig.KEY)
-    .useValue({ ...storageConfig(), bucket: TEST_BUCKET })
-    .overrideProvider(getQueueToken(VIDEO_PROCESSING_QUEUE))
-    .useValue(queue);
+    .useValue({ ...storageConfig(), bucket: TEST_BUCKET });
+  builder = options.redisUnreachable
+    ? builder.overrideProvider(queueConfig.KEY).useValue({
+        ...queueConfig(),
+        connection: { ...UNREACHABLE_REDIS },
+      })
+    : builder
+        .overrideProvider(getQueueToken(VIDEO_PROCESSING_QUEUE))
+        .useValue(queue);
   if (options.internalS3Client) {
     builder = builder
       .overrideProvider(STORAGE_S3_CLIENT.INTERNAL)
@@ -156,4 +180,40 @@ export async function initiateVideo(
     throw new Error(`POST /videos failed: ${res.status} ${res.text}`);
   }
   return bodyOf<InitiateVideoResponse>(res);
+}
+
+/** Media fixtures of `test/fixtures/video/`. */
+export function videoFixture(name: string): Buffer {
+  return readFileSync(join(__dirname, 'fixtures', 'video', name));
+}
+
+/**
+ * A `ready` video of `user`: created through `POST /videos`, with
+ * `h264-aac.mp4` stored as its `playback.mp4` in the test bucket and the row
+ * moved to `ready` directly (the worker is out of the API suites).
+ */
+export async function createReadyVideo(
+  ctx: Pick<VideosE2eApp, 'app' | 'dataSource'>,
+  user: AuthenticatedUser,
+  s3: S3Client,
+): Promise<Video> {
+  const { video } = await initiateVideo(ctx.app, user);
+  const playbackKey = `videos/${video.id}/playback.mp4`;
+  const playback = videoFixture('h264-aac.mp4');
+  await s3.send(
+    new PutObjectCommand({
+      Bucket: TEST_BUCKET,
+      Key: playbackKey,
+      Body: playback,
+      ContentType: 'video/mp4',
+    }),
+  );
+  const repo = ctx.dataSource.getRepository(Video);
+  await repo.update(video.id, {
+    processing_status: VideoProcessingStatus.READY,
+    processing_attempt: 1,
+    size_bytes: playback.length,
+    playback_key: playbackKey,
+  });
+  return repo.findOneByOrFail({ id: video.id });
 }

@@ -1,39 +1,72 @@
-import { BadRequestException, Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
 import { ChannelsService } from '../channels/channels.service';
+import { EnqueueFailedError } from '../queue/queue.errors';
+import { VideoProcessingProducer } from '../queue/video-processing.producer';
 import {
+  InvalidMultipartPartsError,
   MultipartUploadNotFoundError,
   StorageObjectNotFoundError,
   StorageUnavailableError,
 } from '../storage/storage.errors';
 import {
   type PresignedUploadParts,
+  type PresignedUrl,
   StoragePresignerService,
 } from '../storage/storage-presigner.service';
 import {
+  type CompletedPart,
   type ObjectHead,
   StorageService,
   type UploadedPart,
 } from '../storage/storage.service';
+import {
+  CONTAINER_SIGNATURE_HEAD_BYTES,
+  detectContainer,
+} from './container-signature.util';
 import type { CreateVideoDto } from './dto/create-video.dto';
 import type { InitiateVideoResponse } from './dto/initiate-video-response.dto';
 import { toVideoResponse, type VideoResponse } from './dto/video-response.dto';
-import { type Video, VideoProcessingStatus } from './entities/video.entity';
 import {
+  type Video,
+  VideoProcessingErrorCode,
+  VideoProcessingStatus,
+} from './entities/video.entity';
+import {
+  InvalidContentException,
+  InvalidSizeException,
+  InvalidUploadPartsException,
+  PartNumberOutOfRangeException,
+  QueueUnavailableException,
   StorageUnavailableException,
   UploadExpiredException,
   VideoNotFoundException,
   VideoNotInUploadException,
+  VideoNotReadyException,
+  VideoNotReprocessableException,
 } from './exceptions/video.exceptions';
 import { VideoSlugConflictError } from './video-state.errors';
-import { VideoStateService } from './video-state.service';
+import {
+  type DraftRejectionCode,
+  VideoStateService,
+} from './video-state.service';
 import { generateVideoSlug } from './video-slug.util';
 import {
   MAX_SLUG_ATTEMPTS,
+  MAX_VIDEO_SIZE_BYTES,
   originalKeyFor,
   totalPartsFor,
   UPLOAD_PART_SIZE_BYTES,
 } from './videos.constants';
+
+/**
+ * Outcome of the storage phase of the complete: the object is assembled at
+ * `original_key` and its real size read; `rejected` carries the permanent
+ * rejection code. The video row is never touched by this phase.
+ */
+export type CompleteStorageVerdict =
+  | { outcome: 'accepted'; sizeBytes: number }
+  | { outcome: 'rejected'; code: DraftRejectionCode; sizeBytes: number };
 
 @Injectable()
 export class VideosService {
@@ -44,6 +77,7 @@ export class VideosService {
     private readonly videoState: VideoStateService,
     private readonly storage: StorageService,
     private readonly presigner: StoragePresignerService,
+    private readonly producer: VideoProcessingProducer,
   ) {}
 
   /**
@@ -165,11 +199,7 @@ export class VideosService {
     const totalParts = totalPartsFor(video.declared_size_bytes);
     const outOfRange = partNumbers.filter((n) => n > totalParts);
     if (outOfRange.length > 0) {
-      // Request validation that depends on the stored video; answered as the
-      // standard 400 VALIDATION_ERROR by the existing validation filter.
-      throw new BadRequestException([
-        `partNumbers must be at most ${totalParts} (totalParts of the video)`,
-      ]);
+      throw new PartNumberOutOfRangeException(totalParts);
     }
 
     try {
@@ -191,6 +221,225 @@ export class VideosService {
         ),
       { videoId: video.id, key: video.original_key },
     );
+  }
+
+  /**
+   * First half of the complete, in the fixed order of TD-02: assemble the
+   * object (`CompleteMultipartUpload`) → real size (`HeadObject`) → container
+   * signature (first 4 KB). A `NoSuchUpload` goes through rule IC-6; when the
+   * original is already assembled (the upload was consumed outside this
+   * call) the phase resumes from the size check and the `parts` list is
+   * ignored. Never changes the video row.
+   */
+  async runCompleteStoragePhase(
+    video: Video,
+    parts: CompletedPart[],
+  ): Promise<CompleteStorageVerdict> {
+    let head: ObjectHead | undefined;
+    try {
+      await this.storage.completeMultipartUpload(
+        video.original_key,
+        video.upload_id,
+        parts,
+      );
+    } catch (err) {
+      if (err instanceof InvalidMultipartPartsError) {
+        throw new InvalidUploadPartsException();
+      }
+      if (!(err instanceof MultipartUploadNotFoundError)) {
+        return this.rethrowStorageFailure(err, video);
+      }
+      head = await this.resolveMissingUpload(video);
+    }
+
+    head ??= await this.readOriginal(video, () =>
+      this.storage.headObject(video.original_key),
+    );
+    if (
+      head.sizeBytes > MAX_VIDEO_SIZE_BYTES ||
+      head.sizeBytes !== video.declared_size_bytes
+    ) {
+      return {
+        outcome: 'rejected',
+        code: VideoProcessingErrorCode.INVALID_SIZE,
+        sizeBytes: head.sizeBytes,
+      };
+    }
+
+    const signature = await this.readOriginal(video, () =>
+      this.storage.readRange(
+        video.original_key,
+        0,
+        CONTAINER_SIGNATURE_HEAD_BYTES - 1,
+      ),
+    );
+    if (detectContainer(signature) === null) {
+      return {
+        outcome: 'rejected',
+        code: VideoProcessingErrorCode.INVALID_CONTENT,
+        sizeBytes: head.sizeBytes,
+      };
+    }
+    return { outcome: 'accepted', sizeBytes: head.sizeBytes };
+  }
+
+  /**
+   * Closes the upload: storage phase, then the state transition. Rejection
+   * (fixed order) → `draft → failed` with the code → best-effort delete of
+   * the original → 422. Acceptance → `draft → processing` → enqueue of
+   * `{videoId}-{n}`, compensated on failure. A lost conditional update means
+   * a concurrent complete won → `VideoNotInUploadException`.
+   */
+  async complete(
+    userId: string,
+    slug: string,
+    parts: CompletedPart[],
+  ): Promise<VideoResponse> {
+    const video = await this.getOwned(userId, slug);
+    this.assertInUpload(video);
+
+    const verdict = await this.runCompleteStoragePhase(video, parts);
+    if (verdict.outcome === 'rejected') {
+      return this.rejectUpload(video, verdict.code, verdict.sizeBytes);
+    }
+
+    const attempt = await this.videoState.startProcessingFromDraft(
+      video.id,
+      verdict.sizeBytes,
+    );
+    if (attempt === null) throw new VideoNotInUploadException();
+    await this.enqueueProcessing(video.id, attempt);
+    return this.currentResponse(video.id);
+  }
+
+  /**
+   * Re-enqueues a video that failed with `PROCESSING_ERROR` (transition 5),
+   * as job `{videoId}-{n}` with the incremented attempt. Not eligible —
+   * including the loser of a concurrent call → `VideoNotReprocessableException`.
+   * A failed enqueue is compensated back to `failed` + `PROCESSING_ERROR`
+   * (the attempt is not reverted), so the video stays reprocessable.
+   */
+  async reprocess(userId: string, slug: string): Promise<VideoResponse> {
+    const video = await this.getOwned(userId, slug);
+    const attempt = await this.videoState.startReprocessing(video.id);
+    if (attempt === null) throw new VideoNotReprocessableException();
+    await this.enqueueProcessing(video.id, attempt);
+    return this.currentResponse(video.id);
+  }
+
+  /**
+   * Short-lived public URL of the normalized `playback.mp4` for streaming
+   * (`Range` supported by storage). Only for the owner's `ready` video.
+   */
+  async getPlaybackUrl(userId: string, slug: string): Promise<PresignedUrl> {
+    const video = await this.getOwnedReady(userId, slug);
+    return this.presigner.presignDelivery(video.playback_key as string);
+  }
+
+  /**
+   * Short-lived public URL that downloads the normalized `playback.mp4` as
+   * an attachment named `{slug}.mp4` (the original is not served). Only for
+   * the owner's `ready` video.
+   */
+  async getDownloadUrl(userId: string, slug: string): Promise<PresignedUrl> {
+    const video = await this.getOwnedReady(userId, slug);
+    return this.presigner.presignDelivery(video.playback_key as string, {
+      downloadFilename: `${video.slug}.mp4`,
+    });
+  }
+
+  /** The caller's video, required to be `ready` (delivery routes). */
+  private async getOwnedReady(userId: string, slug: string): Promise<Video> {
+    const video = await this.getOwned(userId, slug);
+    if (video.processing_status !== VideoProcessingStatus.READY) {
+      throw new VideoNotReadyException();
+    }
+    return video;
+  }
+
+  /**
+   * Transition 2, then the best-effort delete of the original. The request
+   * always ends with the rejection exception; a failed delete only goes to
+   * the log (the object is left orphaned).
+   */
+  private async rejectUpload(
+    video: Video,
+    code: DraftRejectionCode,
+    sizeBytes: number,
+  ): Promise<never> {
+    const rejected = await this.videoState.rejectDraft(
+      video.id,
+      code,
+      sizeBytes,
+    );
+    if (!rejected) throw new VideoNotInUploadException();
+
+    const rejection =
+      code === VideoProcessingErrorCode.INVALID_SIZE
+        ? new InvalidSizeException()
+        : new InvalidContentException();
+    try {
+      await this.storage.deleteObject(video.original_key);
+    } catch (err) {
+      this.logger.error(
+        `Failed to delete the rejected original (video ${video.id}, key ${video.original_key})`,
+        err instanceof Error ? err.stack : String(err),
+      );
+      throw rejection;
+    }
+    throw rejection;
+  }
+
+  /**
+   * Adds the processing job for `attempt`. On `EnqueueFailedError` the video
+   * goes back to `failed` + `PROCESSING_ERROR` (recoverable by reprocess) and
+   * the caller gets `QueueUnavailableException`.
+   */
+  private async enqueueProcessing(
+    videoId: string,
+    attempt: number,
+  ): Promise<void> {
+    try {
+      await this.producer.enqueue(videoId, attempt);
+    } catch (err) {
+      if (!(err instanceof EnqueueFailedError)) throw err;
+      this.logger.error(
+        `Enqueue failed (video ${videoId}, attempt ${attempt}), compensating`,
+        err.cause instanceof Error ? err.cause.stack : String(err.cause),
+      );
+      await this.videoState.compensateEnqueueFailure(videoId);
+      throw new QueueUnavailableException();
+    }
+  }
+
+  /** `VideoResponse` of the row as it is now (after a transition). */
+  private async currentResponse(videoId: string): Promise<VideoResponse> {
+    const current = await this.videoState.findById(videoId);
+    if (!current) throw new VideoNotFoundException();
+    return toVideoResponse(current);
+  }
+
+  /**
+   * Reads the assembled original. The object vanishing between steps means a
+   * concurrent complete rejected and deleted it: re-read the video — out of
+   * `draft` → `VideoNotInUploadException`, still `draft` →
+   * `UploadExpiredException`. Other storage failures → 503.
+   */
+  private async readOriginal<T>(
+    video: Video,
+    read: () => Promise<T>,
+  ): Promise<T> {
+    try {
+      return await read();
+    } catch (err) {
+      if (!(err instanceof StorageObjectNotFoundError)) {
+        return this.rethrowStorageFailure(err, video);
+      }
+      const current = await this.videoState.findById(video.id);
+      if (!current) throw new VideoNotFoundException();
+      this.assertInUpload(current);
+      throw new UploadExpiredException();
+    }
   }
 
   /** The authenticated user's channel id (1:1, created at registration). */

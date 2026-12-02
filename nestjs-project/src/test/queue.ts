@@ -14,6 +14,9 @@ export function testRedisConnection(): { host: string; port: number } {
   };
 }
 
+/** Redis address with nothing listening: simulates Redis being down. */
+export const UNREACHABLE_REDIS = { host: 'unreachable-host', port: 9 } as const;
+
 /** Wipes every job of the queue (including active ones); use in `beforeEach`. */
 export async function obliterateQueue(queue: Queue): Promise<void> {
   await queue.obliterate({ force: true });

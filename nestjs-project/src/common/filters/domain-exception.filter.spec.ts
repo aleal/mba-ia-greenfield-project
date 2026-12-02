@@ -10,6 +10,7 @@ import {
 } from '../exceptions/domain.exception';
 import type { DomainException } from '../exceptions/domain.exception';
 import {
+  PartNumberOutOfRangeException,
   InvalidContentException,
   InvalidSizeException,
   InvalidUploadPartsException,
@@ -44,6 +45,17 @@ describe('DomainExceptionFilter', () => {
       switchToWs: () => ({}),
       getType: () => 'http',
     } as unknown as ArgumentsHost;
+  });
+
+  it('maps PartNumberOutOfRangeException to 400 VALIDATION_ERROR with the message as a list', () => {
+    filter.catch(new PartNumberOutOfRangeException(3), mockHost);
+
+    expect(mockStatus).toHaveBeenCalledWith(400);
+    expect(mockJson).toHaveBeenCalledWith({
+      statusCode: 400,
+      error: 'VALIDATION_ERROR',
+      message: ['partNumbers must be at most 3 (totalParts of the video)'],
+    });
   });
 
   it('maps EmailAlreadyExistsException to 409 with EMAIL_ALREADY_EXISTS', () => {

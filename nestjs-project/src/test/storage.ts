@@ -66,6 +66,31 @@ export function createTestS3Client(
   });
 }
 
+/**
+ * S3 client on the internal endpoint that sends one command (e.g.
+ * `'DeleteObjectCommand'`) to `UNREACHABLE_S3_ENDPOINT` while every other
+ * command reaches MinIO — a real network failure on just that operation,
+ * without mocking application code.
+ */
+export function createTestS3ClientUnreachableFor(
+  commandName: string,
+): S3Client {
+  const client = createTestS3Client();
+  const unreachable = new URL(UNREACHABLE_S3_ENDPOINT);
+  client.middlewareStack.add(
+    (next, context) => (args) => {
+      if (context.commandName === commandName) {
+        const request = args.request as { hostname: string; port?: number };
+        request.hostname = unreachable.hostname;
+        request.port = Number(unreachable.port);
+      }
+      return next(args);
+    },
+    { step: 'build', name: 'unreachableForCommand', override: true },
+  );
+  return client;
+}
+
 /** Creates the test bucket; an existing bucket counts as success. */
 export async function ensureTestBucket(client: S3Client): Promise<void> {
   try {

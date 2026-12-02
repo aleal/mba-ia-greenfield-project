@@ -10,7 +10,7 @@ export class DomainExceptionFilter implements ExceptionFilter {
     response.status(exception.httpStatus).json({
       statusCode: exception.httpStatus,
       error: exception.errorCode,
-      message: exception.message,
+      message: exception.responseMessage,
     });
   }
 }

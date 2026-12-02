@@ -1,7 +1,7 @@
 # phase-03-videos — Progress
 
 **Status:** in_progress
-**SIs:** 15/26 completed
+**SIs:** 21/26 completed
 
 ### SI-03.1 — Infra: dependências, ffmpeg e Redis no ambiente local
 - **Status:** completed
@@ -138,37 +138,68 @@
   - `test/videos-upload-parts.e2e-spec.ts` (cenário 1.1 do SI-03.14) passou a obter as URLs pela rota `POST /videos/:slug/upload/part-urls`, como pede o spec; no SI-03.14 ele usava o `StoragePresignerService` direto porque a rota ainda não existia.
   - `VideosService` passou a injetar `StoragePresignerService` (exportado pelo `StorageModule`, sem mudança de módulo). A assinatura usa `withStorage`, então uma falha de assinatura mapeada para `StorageUnavailableError` também vira `503`.
   - `MAX_PART_URLS_PER_REQUEST = 100` em `videos.constants.ts`; DTO com `@ArrayMinSize(1)`, `@ArrayMaxSize(100)`, `@ArrayUnique()`, `@IsInt/@Min(1, { each: true })`.
+  - **Correção pós-lote (regra `nestjs-services` / `nestjs-layer-separation`):** o `BadRequestException` do service foi trocado por `PartNumberOutOfRangeException` (`src/videos/exceptions/video.exceptions.ts`), subclasse de `DomainException` com `errorCode = 'VALIDATION_ERROR'` e `400`, convertida pelo `DomainExceptionFilter`. Para manter o envelope idêntico ao do `ValidationPipe` (`message: string[]`), `DomainException` ganhou o getter `responseMessage` (padrão = `message`), que o filtro passou a usar; a nova exceção o sobrescreve com `[message]`. Testes: `domain-exception.filter.spec.ts` (+1, envelope com lista), `videos.service.spec.ts` (caso do limite agora espera `PartNumberOutOfRangeException`), `test/videos-upload-part-urls.e2e-spec.ts` 1.3 passa a conferir também que `message` é lista — 50/50 unit + 5/5 E2E, `tsc --noEmit` 0.
   - Final do lote SI-03.10–SI-03.15: suíte completa, `npm run lint` global e `openapi.json` (SI-03.21) ainda não rodados/regenerados — ficam para os próximos lotes / verificação final.
 
 ### SI-03.16 — Implementar a fase de storage do complete (multipart, retomada, tamanho e assinatura)
-- **Status:** pending
-- **Tests:** —
-- **Observations:** none
+- **Status:** completed
+- **Tests:** 57/57 passing (videos.service.spec.ts — 45, sendo 14 novos de `runCompleteStoragePhase`: aceite, `INVALID_SIZE` por divergência e por > 10 GiB, `INVALID_CONTENT`, `InvalidMultipartPartsError` → 400, retomada com reaproveitamento do `HeadObject` da regra IC-6, `NoSuchUpload` → 410/409, objeto sumido no `HeadObject`/leitura da assinatura → 409/410 conforme o estado relido, falha de rede em cada passo → 503; videos.service.integration-spec.ts — 12, sendo 6 novos contra MinIO + Postgres reais com as fixtures `h264-aac.mp4` e `not-video.pdf`). `tsc --noEmit` 0, ESLint dos arquivos tocados limpo.
+- **Observations:**
+  - Context7 voltou nesta sessão: consultados `/taskforcesh/bullmq` e `/aws/aws-sdk-js-v3` (sem índice para as versões exatas `6.7.10` / `3.1183.0` — o Context7 serviu a doc atual; o casamento de erros do SDK por `name`, já usado em `mapS3Error`, segue o padrão documentado).
+  - Veredito tipado como `CompleteStorageVerdict` (`accepted` | `rejected` com `DraftRejectionCode`), exportado de `videos.service.ts`; a fase nunca escreve na linha do vídeo.
+  - No caminho retomado, o `ObjectHead` devolvido por `resolveMissingUpload` é reaproveitado no passo 3 (sem um segundo `HeadObject`).
+  - Passos 3 e 4 passam por `readOriginal`: `StorageObjectNotFoundError` → releitura do vídeo (fora de `draft` → 409, em `draft` → 410); qualquer outro erro cai no `rethrowStorageFailure`, e como `mapS3Error` converte tudo que não reconhece em `StorageUnavailableError`, vira `503` — inclusive `EntityTooSmall` do `CompleteMultipartUpload` (parte < 5 MiB fora da última), que o Error Catalog não prevê. Vale avaliar num ajuste de plano se deveria ser `INVALID_UPLOAD_PARTS`.
+  - **Storage fora simulado pela infraestrutura:** o rascunho é criado na app saudável e a fase roda no módulo com `STORAGE_S3_CLIENT.INTERNAL` → `http://unreachable-host:9` (falha de DNS real no `CompleteMultipartUpload`); a linha é comparada antes/depois. A falha nos passos 3/4 com a rede fora não é alcançável de forma real sem um storage que responda ao passo 1 e caia no seguinte, então esses ramos ficam cobertos pelos testes unitários.
+  - As fixtures cabem numa única parte (< 5 MiB), então o multipart de integração usa uma parte só.
 
 ### SI-03.17 — Endpoint POST /videos/:slug/upload/complete
-- **Status:** pending
-- **Tests:** —
-- **Observations:** none
+- **Status:** completed
+- **Tests:** 30/30 passing (videos.service.spec.ts — 8 novos de `complete`: aceite com `enqueue(id, n)` e resposta relida, `draft` checado antes do storage, perdedor do update → 409 sem enqueue, falha de enqueue → compensação + 503 sem delete, rejeição com update **antes** do delete, `INVALID_SIZE` com o tamanho real, delete falhando mantém o 422, perdedor do update de rejeição → 409 sem delete; videos.service.integration-spec.ts — 2 novos contra Postgres + MinIO + Redis reais: job `{videoId}-1` com `{ videoId, attempt: 1 }`, dois completes concorrentes → um vence, `VideoNotInUploadException` no outro, um único job; test/videos-upload-complete.e2e-spec.ts — 8 E2E, cenários 1.1–1.8 do spec `videos-upload-complete.plan.md`). Integração e E2E do complete verdes em 3 execuções seguidas; regressão `test/videos-*` 31/31, `videos.module.spec.ts` + `src/queue` 8/8. `tsc --noEmit` 0, ESLint limpo.
+- **Observations:**
+  - Context7: `/typestack/class-validator` (sem índice para `0.14.4`; servido `0.14.0`) para `@ValidateNested({ each: true })` + `@Type`; `/aws/aws-sdk-js-v3` para `middlewareStack.add` (doc atual).
+  - **`DeleteObject` falhando simulado pela infraestrutura** (instrução do usuário): `createTestS3ClientUnreachableFor('DeleteObjectCommand')` em `src/test/storage.ts` — um `S3Client` real com um middleware no passo `build` que manda **só** esse comando para `unreachable-host:9`; os demais comandos chegam ao MinIO. O E2E 1.4 sobe uma segunda app com esse cliente no `STORAGE_S3_CLIENT.INTERNAL` e confirma que o original ficou órfão (o delete falhou de verdade, com erro de DNS real). Nenhum código da aplicação mockado.
+  - **Redis fora simulado pela infraestrutura:** opção `redisUnreachable` de `createVideosE2eApp` sobrescreve `queueConfig.KEY` com `UNREACHABLE_REDIS` (`src/test/queue.ts`), e o `QueueModule` real constrói a fila do produtor contra o endereço inalcançável. Mesmo com `enableOfflineQueue: false`, o `add` só falha pelo limite `QUEUE_ENQUEUE_TIMEOUT_MS` (~5,1 s no E2E 1.7), dentro do AC.
+  - A suíte de integração do `VideosService` passou a importar `QueueModule` + `queueConfig`, com o token da fila sobrescrito por uma `Queue` real sob `TEST_QUEUE_PREFIX`. O `@nestjs/bullmq` só fecha no shutdown as filas que ele mesmo cria, então a fila de teste compartilhada sobrevive ao `close()` do módulo de "storage fora".
+  - **Delete best-effort × regra `nestjs-services` ("catch termina em throw"):** `rejectUpload` monta a exceção de rejeição antes do `DeleteObject`, e o `catch` registra a falha no log (id do vídeo + chave) e **lança** a rejeição. A falha do delete não é engolida: a requisição sempre termina na exceção de domínio do 422, como o plano exige.
+  - `enqueueProcessing` (enqueue + compensação + `QueueUnavailableException`) e `currentResponse` (releitura → `toVideoResponse`) ficam privados no `VideosService` para o reprocess (SI-03.18) reutilizar.
+  - `MAX_UPLOAD_PART_NUMBER = 10000` em `videos.constants.ts`. `parts[]` sem limite superior de itens, como no contrato; o tamanho do corpo fica limitado pelo body-parser padrão (100 kB).
 
 ### SI-03.18 — Endpoint POST /videos/:slug/reprocess
-- **Status:** pending
-- **Tests:** —
-- **Observations:** none
+- **Status:** completed
+- **Tests:** 16/16 novos passing (videos.service.spec.ts — 4 de `reprocess`: enqueue da tentativa incrementada + resposta relida, inelegível → `VideoNotReprocessableException` sem enqueue, falha de enqueue → compensação + 503, posse antes da transição; videos.service.integration-spec.ts — 1 contra Postgres + Redis reais: `failed` + `PROCESSING_ERROR` com `processing_attempt = 2` → `processing`, contador 3, job `{videoId}-3` com `{ videoId, attempt: 3 }`; test/videos-reprocess.e2e-spec.ts — 11 E2E, cenários 1.1–1.5 do spec `videos-reprocess.plan.md`, com o 1.2 parametrizado nos 7 estados inelegíveis). Rodada conjunta: unit + integração de `VideosService` 72/72. `tsc --noEmit` 0, ESLint limpo.
+- **Observations:**
+  - **Divergência no spec `videos-reprocess.plan.md`, cenário 1.4 (e no AC #4 do plano):** o spec espera o job `{videoId}-{n + 1}` no reprocess feito depois do `503`, com `n` = tentativa inicial. Mas a ação técnica 1 manda **não** reverter `processing_attempt` na compensação, então o reprocess que falhou já consome `n + 1` e o seguinte enfileira `n + 2`. Segui a ação técnica (e o TD-12, revisão AMB-14: um `jobId` novo por tentativa). O E2E confere `processing_attempt = n + 1` depois do `503` e o job `{videoId}-{n + 2}` depois da nova chamada. Vale corrigir o texto do spec/AC (`n` = contador depois da falha) num ajuste de plano.
+  - **Redis fora simulado pela infraestrutura** com o mesmo `createVideosE2eApp({ redisUnreachable: true })` do SI-03.17. O "Redis de volta" é a app saudável, sobre o mesmo banco, reprocessando o mesmo vídeo com o token do mesmo usuário (mesmo `JWT_SECRET`).
+  - `reprocess` reutiliza `enqueueProcessing` e `currentResponse` do SI-03.17; o service não lê o estado antes do update condicional — a elegibilidade fica toda no `WHERE` de `startReprocessing`, o que também cobre o perdedor concorrente.
+  - Os estados inelegíveis do E2E 1.2 são montados com update direto na linha criada pelo initiate (o worker está fora desta suíte), como nos SIs 03.13/03.14.
 
 ### SI-03.19 — Endpoint GET /videos/:slug/playback (URL de streaming)
-- **Status:** pending
-- **Tests:** —
-- **Observations:** none
+- **Status:** completed
+- **Tests:** 11/11 novos passing (videos.service.spec.ts — 5 de `getPlaybackUrl`: assina `playback_key` sem `downloadFilename`, `draft`/`processing`/`failed` → `VideoNotReadyException` sem assinar, vídeo fora do canal → `VideoNotFoundException`; suíte 62/62; test/videos-playback.e2e-spec.ts — 6 E2E, cenários 1.1–1.4 do spec `videos-playback.plan.md`, com o 1.3 parametrizado nos 3 estados). `tsc --noEmit` 0, ESLint limpo.
+- **Observations:**
+  - DTO de resposta `DeliveryUrlResponse` (`dto/delivery-url-response.dto.ts`, `{ url, expiresAt }`), reaproveitado pelo download (SI-03.20). A regra "403 por expiração → pedir nova URL" está na descrição da operação e do campo `url`.
+  - A opção do presigner instalado chama-se `downloadFilename` (o plano escreve `downloadFileName` no SI-03.20); vale a do código do SI-03.8.
+  - `getOwnedReady` (posse → `ready`, senão `VideoNotReadyException`) fica privado no service para o download reutilizar.
+  - Helper E2E `createReadyVideo(ctx, user, s3)` em `test/videos-e2e.helpers.ts`: cria o rascunho pelo `POST /videos`, grava `h264-aac.mp4` como `videos/{id}/playback.mp4` (`ContentType: video/mp4`) no bucket de teste e move a linha para `ready` com update direto, já que o worker não faz parte das suítes da API. Também foi criado `videoFixture(name)`.
+  - E2E 1.1 confere `expiresAt` entre o início da requisição + TTL (com 1 s de folga, porque o `X-Amz-Date` tem precisão de segundo) e o fim + TTL. O 1.2 usa `sendPresignedRequest` (Host preservado) com `Range: bytes=0-1023`: `206`, `video/mp4` e 1024 bytes.
 
 ### SI-03.20 — Endpoint GET /videos/:slug/download (URL de download)
-- **Status:** pending
-- **Tests:** —
-- **Observations:** none
+- **Status:** completed
+- **Tests:** 10/10 novos passing (videos.service.spec.ts — 4 de `getDownloadUrl`: assina `playback_key` com `downloadFilename = {slug}.mp4`, `draft`/`processing`/`failed` → `VideoNotReadyException` sem assinar; suíte 66/66; test/videos-download.e2e-spec.ts — 6 E2E, cenários 1.1–1.4 do spec `videos-download.plan.md`, com o 1.3 parametrizado nos 3 estados). `tsc --noEmit` 0, ESLint limpo.
+- **Observations:**
+  - Reutiliza `getOwnedReady` e o `DeliveryUrlResponse` do SI-03.19; a opção passada ao presigner é `downloadFilename` (nome no código do SI-03.8).
+  - E2E 1.2: `GET` na URL pelo `sendPresignedRequest` devolve `200`, `Content-Disposition: attachment; filename="{slug}.mp4"` e um corpo byte a byte igual a `h264-aac.mp4` (o objeto gravado como `playback.mp4` por `createReadyVideo`).
+  - O slug (`base64url`, 11 caracteres de `[A-Za-z0-9_-]`) não precisa de escape dentro do `filename="…"`.
 
 ### SI-03.21 — Regenerar openapi.json com os endpoints de vídeo
-- **Status:** pending
-- **Tests:** —
-- **Observations:** none
+- **Status:** completed
+- **Tests:** 13/13 passing (openapi-export.integration-spec.ts — 9 existentes + 4 novos em `/videos routes`: as oito operações presentes, `summary` não vazio, esquema Bearer `access-token` em todas, `ApiErrorEnvelope` em toda resposta ≥ 400). ACs conferidos no `openapi.json` exportado: oito operações com os status de `### API Contracts`; `CreateVideoDto.sizeBytes` com `minimum: 1` / `maximum: 10737418240` e `title` com `maxLength: 100`; segundo `npm run openapi:export` byte a byte idêntico (`cmp`). Regressão do lote: `src/videos` + `src/common` + `src/queue` + `src/storage` + `src/channels` + openapi 249/249; E2E `test/videos-*` + `swagger` 60/60. `tsc --noEmit` 0, ESLint limpo.
+- **Observations:**
+  - **Bug anterior corrigido (export sem schemas de DTO):** o `openapi:export` rodava via `ts-node`, que não aplica o plugin do `@nestjs/swagger`. Por isso o `openapi.json` commitado tinha, por exemplo, `RegisterDto` com `properties: {}`, e o AC de `sizeBytes`/`title` não seria atendido. O script passou a ser `nest build && node dist/openapi-export.js`: exporta a partir do build, onde o transformer AST do plugin (configurado em `nest-cli.json`) já aplicou as regras de `class-validator` e o JSDoc — o mesmo caminho da Swagger UI em runtime. Efeito colateral esperado: o diff do `openapi.json` também preenche os schemas dos DTOs de auth.
+  - **Ação técnica 2 (conferir `src/metadata.ts` regenerado) não se aplica a este setup:** o projeto compila com `tsc` + transformer AST, e o próprio stub de `src/metadata.ts` registra que nesse caminho nenhum arquivo é gerado (só no SWC). Tentei gerar o arquivo com o `PluginMetadataGenerator` do `@nestjs/cli`, mas o mapa de imports gerado usa `import("./…")` sem extensão, o que não resolve sob `module: nodenext` (a opção `esmCompatible` só corrige as referências de tipo, não o mapa). Revertido: `src/metadata.ts` continua o stub, sem mudança. Vale ajustar o texto do plano/TD-01 para "schemas vindos do plugin via build".
+  - **Limites vindos de constantes não são lidos pelo plugin:** o shim de `class-validator` só avalia argumentos literais, então `@Max(MAX_VIDEO_SIZE_BYTES)`, `@Length(1, VIDEO_TITLE_MAX_LENGTH)`, `@Max(MAX_UPLOAD_PART_NUMBER)` e `@ArrayMaxSize(MAX_PART_URLS_PER_REQUEST)` sumiam do schema (inclusive na UI de runtime). Conforme a regra `nestjs-dtos` ("`@ApiProperty` quando o plugin não consegue inferir"), adicionei `@ApiProperty` **só com o limite ausente**, alimentado pela mesma constante do validator (sem risco de divergência). O `@ApiProperty` se mescla com o plugin: descrição e `minimum`/`minLength` continuam vindo do plugin.
+  - O teste de integração roda `exportSpec` via `ts-jest` (sem o plugin), então confere rotas, `summary`, segurança e envelope de erro — o que o plano pede —, não os limites de schema; estes foram conferidos no artefato exportado.
+  - Context7: `/nestjs/docs.nestjs.com` (só documenta o caminho SWC `--type-check` para o arquivo de metadata; a API programática do `PluginMetadataGenerator` foi conferida no `.d.ts` instalado do `@nestjs/cli`).
 
 ### SI-03.22 — Criar topologia do worker: entrypoint, WorkerModule, scratch e container
 - **Status:** pending
