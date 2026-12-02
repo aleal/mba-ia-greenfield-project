@@ -16,7 +16,11 @@ export class MultipartUploadNotFoundError extends StorageError {
   }
 }
 
-/** `InvalidPart` / `InvalidPartOrder`: the parts list was rejected. */
+/**
+ * `InvalidPart` / `InvalidPartOrder` / `EntityTooSmall`: the parts list was
+ * rejected (`EntityTooSmall` = a part other than the last is under 5 MiB).
+ * Client error, not storage unavailability (TD-02 revision).
+ */
 export class InvalidMultipartPartsError extends StorageError {
   constructor(cause?: unknown) {
     super('Multipart upload parts are invalid', { cause });
@@ -45,6 +49,7 @@ const ERROR_BY_SDK_NAME: Record<string, new (cause: unknown) => StorageError> =
     NoSuchUpload: MultipartUploadNotFoundError,
     InvalidPart: InvalidMultipartPartsError,
     InvalidPartOrder: InvalidMultipartPartsError,
+    EntityTooSmall: InvalidMultipartPartsError,
     NotFound: StorageObjectNotFoundError,
     NoSuchKey: StorageObjectNotFoundError,
   };

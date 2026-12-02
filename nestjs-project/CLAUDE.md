@@ -40,6 +40,17 @@ Services:
 - `redis` — Redis 7.4 (BullMQ queue), AOF persistence + `noeviction`, not published to the host
 - `minio` — local S3 stand-in, port `9000`, credentials `S3_ACCESS_KEY_ID` / `S3_SECRET_ACCESS_KEY`; stale multipart uploads expire after 48h (`MINIO_API_STALE_UPLOADS_EXPIRY`)
 - `storage-init` — one-shot (`amazon/aws-cli` pinned 2.x tag) that creates the `S3_BUCKET` bucket; `nestjs-api` waits for it to complete successfully
+- `video-worker` — video processing worker (see "Video worker" below); no HTTP port
+
+### Video worker
+
+The worker is a separate process from the same codebase: entrypoint `src/worker/main.ts` (`NestFactory.createApplicationContext(WorkerModule)`, no HTTP server). The `video-processing` consumer is registered **only** in `WorkerModule` — the API (`AppModule`) never consumes jobs.
+
+- **Start:** `docker compose up -d video-worker` (the service runs `npm run start:worker`, which builds into `dist-worker/` in watch mode so it never races the API's `dist/`). Compiled build: `npm run start:worker:prod` (`node dist/worker/main`).
+- **Logs:** `docker compose logs -f video-worker`.
+- **Scratch:** `WORKER_SCRATCH_DIR` (`/var/lib/streamtube/scratch`) is the named volume `worker-scratch`, mounted **only** in `video-worker` (never in `nestjs-api`). Its content is wiped on every worker boot; each job uses `{videoId}-{attempt}/` and removes it at the end.
+- **ffmpeg/ffprobe:** come from `Dockerfile.dev` (Debian package); check with `docker compose exec video-worker ffprobe -version`.
+- **Production Dockerfiles** (API and worker images) are deferred to a separate backlog task — only `Dockerfile.dev` exists in this phase.
 
 All verification and teardown commands run on the **host machine**:
 

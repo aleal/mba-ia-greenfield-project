@@ -17,6 +17,25 @@ services:
       storage-init:
         condition: service_completed_successfully
 
+  # Video processing worker (same codebase, own entrypoint `src/worker/main.ts`,
+  # no HTTP server). Builds into `dist-worker/` so it never races the API's `dist/`.
+  # Scratch lives on its own named volume, not mounted by `nestjs-api`.
+  video-worker:
+    build:
+      context: .
+      dockerfile: Dockerfile.dev
+    command: ["npm", "run", "start:worker"]
+    volumes:
+      - .:/home/node/app
+      - worker-scratch:/var/lib/streamtube/scratch
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      storage-init:
+        condition: service_completed_successfully
+
   db:
     image: postgres:17
     ports:
@@ -102,3 +121,4 @@ services:
 volumes:
   redis-data:
   minio-data:
+  worker-scratch:

@@ -59,10 +59,10 @@ target_file: test/videos-reprocess.e2e-spec.ts
 **Steps:**
   1. Com um vídeo do dono em `failed` + `PROCESSING_ERROR` (`processing_attempt = n`) e o Redis fora do ar, chamar POST /videos/:slug/reprocess
     - expect: status `503` com `error: "QUEUE_UNAVAILABLE"`
-    - expect: o vídeo volta a `failed` com `processing_error_code = PROCESSING_ERROR`
+    - expect: o vídeo volta a `failed` com `processing_error_code = PROCESSING_ERROR` e `processing_attempt = n + 1` (a compensação não reverte o contador; a chamada que falhou já consumiu `n + 1`)
   2. Com o Redis de volta, chamar POST /videos/:slug/reprocess de novo
     - expect: status `202`
-    - expect: a fila contém o job `{videoId}-{n + 1}`
+    - expect: a fila contém o job `{videoId}-{n + 2}`
 
 #### 1.5. reprocess-de-outro-canal-retorna-404
 

@@ -17,6 +17,7 @@ import {
 } from '../src/test/storage';
 import type { PartUrlsResponse } from '../src/videos/dto/part-urls-response.dto';
 import type { VideoResponse } from '../src/videos/dto/video-response.dto';
+import { UPLOAD_PART_SIZE_BYTES } from '../src/videos/videos.constants';
 import {
   Video,
   VideoProcessingStatus,
@@ -281,6 +282,44 @@ describe('POST /videos/:slug/upload/complete (e2e)', () => {
       await redisDown.close();
     }
   }, 30000);
+
+  // TD-02 revision (EntityTooSmall): a part other than the last below 5 MiB
+  // is rejected by the real storage on CompleteMultipartUpload.
+  it('should return 400 INVALID_UPLOAD_PARTS when a non-last part is too small and keep the draft', async () => {
+    const tinyPart = Buffer.alloc(1024, 1);
+    const { video } = await initiateVideo(ctx.app, owner, {
+      title: 'Meu vídeo',
+      fileName: 'a.mp4',
+      contentType: 'video/mp4',
+      sizeBytes: UPLOAD_PART_SIZE_BYTES + tinyPart.length,
+    });
+    const urls = await request(ctx.app.getHttpServer())
+      .post(`/videos/${video.slug}/upload/part-urls`)
+      .set('Authorization', owner.authorization)
+      .send({ partNumbers: [1, 2] });
+    const parts: { partNumber: number; etag: string }[] = [];
+    for (const part of bodyOf<PartUrlsResponse>(urls).parts) {
+      const put = await sendPresignedRequest(part.url, {
+        method: 'PUT',
+        body: tinyPart,
+      });
+      expect(put.status).toBe(200);
+      parts.push({
+        partNumber: part.partNumber,
+        etag: put.headers.etag as string,
+      });
+    }
+
+    const res = await complete(ctx.app, owner, video.slug, { parts });
+
+    expect(res.status).toBe(400);
+    expect(bodyOf<ErrorResponseBody>(res).error).toBe('INVALID_UPLOAD_PARTS');
+    expect(await rowOf(video.id)).toMatchObject({
+      processing_status: VideoProcessingStatus.DRAFT,
+      size_bytes: null,
+    });
+    expect(await ctx.queue.getJobs()).toHaveLength(0);
+  });
 
   // 1.8
   it('should return 400 VALIDATION_ERROR for an empty parts list', async () => {

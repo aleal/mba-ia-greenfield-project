@@ -1,7 +1,7 @@
 # phase-03-videos — Progress
 
 **Status:** in_progress
-**SIs:** 21/26 completed
+**SIs:** 26/26 completed
 
 ### SI-03.1 — Infra: dependências, ffmpeg e Redis no ambiente local
 - **Status:** completed
@@ -151,6 +151,7 @@
   - Passos 3 e 4 passam por `readOriginal`: `StorageObjectNotFoundError` → releitura do vídeo (fora de `draft` → 409, em `draft` → 410); qualquer outro erro cai no `rethrowStorageFailure`, e como `mapS3Error` converte tudo que não reconhece em `StorageUnavailableError`, vira `503` — inclusive `EntityTooSmall` do `CompleteMultipartUpload` (parte < 5 MiB fora da última), que o Error Catalog não prevê. Vale avaliar num ajuste de plano se deveria ser `INVALID_UPLOAD_PARTS`.
   - **Storage fora simulado pela infraestrutura:** o rascunho é criado na app saudável e a fase roda no módulo com `STORAGE_S3_CLIENT.INTERNAL` → `http://unreachable-host:9` (falha de DNS real no `CompleteMultipartUpload`); a linha é comparada antes/depois. A falha nos passos 3/4 com a rede fora não é alcançável de forma real sem um storage que responda ao passo 1 e caia no seguinte, então esses ramos ficam cobertos pelos testes unitários.
   - As fixtures cabem numa única parte (< 5 MiB), então o multipart de integração usa uma parte só.
+  - **Ajuste pós-lote (revisão do TD-02, 2026-12-02):** `EntityTooSmall` no `CompleteMultipartUpload` passa a responder `400 INVALID_UPLOAD_PARTS` com o vídeo em `draft` (antes caía em `503 STORAGE_UNAVAILABLE`). `mapS3Error` mapeia `EntityTooSmall` → `InvalidMultipartPartsError`, o mesmo caminho de `InvalidPart`/`InvalidPartOrder`. Testes: `storage.errors.spec.ts` +1 (14/14) e `test/videos-upload-complete.e2e-spec.ts` +1 contra o MinIO real (duas partes de 1 KiB num upload de `totalParts = 2` → o MinIO rejeita com `EntityTooSmall` → `400 INVALID_UPLOAD_PARTS`, linha em `draft`, `size_bytes` nulo, nenhum job) — 9/9 E2E do complete.
 
 ### SI-03.17 — Endpoint POST /videos/:slug/upload/complete
 - **Status:** completed
@@ -172,6 +173,7 @@
   - **Redis fora simulado pela infraestrutura** com o mesmo `createVideosE2eApp({ redisUnreachable: true })` do SI-03.17. O "Redis de volta" é a app saudável, sobre o mesmo banco, reprocessando o mesmo vídeo com o token do mesmo usuário (mesmo `JWT_SECRET`).
   - `reprocess` reutiliza `enqueueProcessing` e `currentResponse` do SI-03.17; o service não lê o estado antes do update condicional — a elegibilidade fica toda no `WHERE` de `startReprocessing`, o que também cobre o perdedor concorrente.
   - Os estados inelegíveis do E2E 1.2 são montados com update direto na linha criada pelo initiate (o worker está fora desta suíte), como nos SIs 03.13/03.14.
+  - **Ajuste pós-lote (spec 1.4 alinhado ao plano, 2026-12-02):** o texto do cenário 1.4 de `specs/videos-reprocess.plan.md` passou a dizer que, depois do `503`, o vídeo fica com `processing_attempt = n + 1` (a compensação não reverte o contador) e que o reprocess seguinte enfileira `{videoId}-{n + 2}`. O E2E já conferia exatamente isso (tentativa 2 após a falha, job `{videoId}-3`); 11/11 E2E do reprocess verdes. O AC #4 do SI-03.18 no plano ainda escreve `{videoId}-{n + 1}` — fica para um ajuste de plano (não editado aqui, o plano é o contrato).
 
 ### SI-03.19 — Endpoint GET /videos/:slug/playback (URL de streaming)
 - **Status:** completed
@@ -202,26 +204,53 @@
   - Context7: `/nestjs/docs.nestjs.com` (só documenta o caminho SWC `--type-check` para o arquivo de metadata; a API programática do `PluginMetadataGenerator` foi conferida no `.d.ts` instalado do `@nestjs/cli`).
 
 ### SI-03.22 — Criar topologia do worker: entrypoint, WorkerModule, scratch e container
-- **Status:** pending
-- **Tests:** —
-- **Observations:** none
+- **Status:** completed
+- **Tests:** 5/5 passing (worker.module.spec.ts — 1 compilação; scratch-dir.service.integration-spec.ts — 4 sobre diretório real em `mkdtemp`: limpeza no boot de arquivos/diretórios/ocultos, criação da raiz ausente, `{videoId}-2/` × `{videoId}-3/` com `remove` só do indicado, `remove` idempotente). Regressão do refactor do `AppModule`: `test/videos-status.e2e-spec.ts` + `test/app.e2e-spec.ts` 5/5. ACs de infra verificados manualmente: `video-worker` Up, sem portas publicadas, log "Video worker started"; `ffprobe -version` rc=0 no container; `leftover.txt` + `x-1/` deixados no scratch somem no restart ("Scratch cleared: 2 leftover entries"); o volume `worker-scratch` só está montado no `video-worker` (`nestjs-api` só tem o bind de `/home/node/app`); job adicionado a `video-processing` com o worker parado e um contexto do `AppModule` no ar continua `waiting` após 5 s. `tsc --noEmit` 0, ESLint dos arquivos tocados limpo.
+- **Observations:**
+  - **Configuração raiz compartilhada:** `ConfigModule.forRoot` (namespaces + `envValidationSchema`) e `TypeOrmModule.forRootAsync(databaseConfig)` foram extraídos para `src/config/root-imports.ts` (`rootConfigModule()` / `rootTypeOrmModule()`), usados pelo `AppModule` e pelo `WorkerModule` — "o mesmo do `AppModule`" sem duplicação. Sem mudança de comportamento no `AppModule`.
+  - **Bug de wiring encontrado pelo teste de compilação:** com `autoLoadEntities`, o worker só via `Video` (do `VideoStateModule`) e o `DataSource` falhava com `Entity metadata for Video#channel was not found` (e o TypeORM entrava no loop de retry, travando o Jest). O `WorkerModule` registra `TypeOrmModule.forFeature([Channel, User])` só para completar o grafo de relações.
+  - **Build isolado do worker:** `start:worker` = `nest start --watch --path tsconfig.worker.json --entryFile worker/main`, com `outDir` `dist-worker/` (e `tsBuildInfoFile` próprio), porque o `deleteOutDir: true` do `nest-cli.json` faria o worker e um `start:dev` da API apagarem o `dist/` um do outro no bind mount compartilhado. `start:worker:prod` = `node dist/worker/main`. `/dist-worker` no `.gitignore`.
+  - **`Dockerfile.dev`:** cria `/var/lib/streamtube/scratch` com dono `node` antes do `USER node`; sem isso o volume nomeado nasce `root` e o worker não consegue escrever. A imagem do `nestjs-api` também passa a ter o diretório vazio (o volume não é montado lá).
+  - **Conexão do consumidor (atenção para o SI-03.25):** o explorer do `@nestjs/bullmq@12` cria o `Worker` com as `opts` da fila registrada (`getQueueToken`) quando ela existe — e a fila do `QueueModule` tem `enableOfflineQueue: false` (fail-fast do produtor). A doc do BullMQ recomenda deixar o offline queue ligado nos workers. Mantido o `QueueModule` no `WorkerModule` como o plano pede; o mesmo mecanismo faz o consumidor herdar o `prefix` da fila de teste nos testes. Se a fila de consumo precisar de conexão própria, fica como ajuste de plano.
+  - Os Dockerfiles de produção ficaram registrados como adiados (tarefa de backlog separada) em `nestjs-project/CLAUDE.md` → "Video worker"; não há arquivo de backlog no repositório.
 
 ### SI-03.23 — Implementar ffprobe e a análise do probe (aceitação, seleção de streams e metadados)
-- **Status:** pending
-- **Tests:** —
-- **Observations:** none
+- **Status:** completed
+- **Tests:** 24/24 passing (probe-analysis.spec.ts — 17 unit: aceite com metadados, capa no `index` 0 + faixa real no 1 → `idxVideo = 1` e metadados do stream 1, só capa / só áudio → `NO_VIDEO_STREAM`, sem áudio → `idxAudio`/`audioCodec` nulos, duração `0`/negativa/ausente/`N/A` → `NO_VIDEO_STREAM`, 5 `format_name` fora da allowlist → `UNSUPPORTED_FORMAT`, formato checado antes dos streams, `matroska,webm` literal, `bitRate` nulo; ffprobe.integration-spec.ts — 7 com ffprobe real sobre as fixtures no bucket de teste do MinIO via `presignInternalRead`: `h264-aac.mp4` (mp4 literal, h264/aac, 320×180, 2 s ±0,1), `vp9-opus.webm` (`matroska,webm`, vp9/opus), `audio-only.m4a`/`cover-art-only.m4a` → `NO_VIDEO_STREAM`, `image.jpg` → `UNSUPPORTED_FORMAT`, `truncated.mp4` e objeto inexistente → `FfprobeFailedError`). `tsc --noEmit` 0, ESLint limpo.
+- **Observations:**
+  - Context7 não consultado para este SI: não há biblioteca envolvida — `ffprobe` é a CLI do ffmpeg 5.1 da imagem, chamada por `node:child_process.execFile` (promisificado, sem shell) com `-v error -print_format json -show_format -show_streams <url>`; o formato do JSON foi conferido rodando o ffprobe sobre as fixtures no container.
+  - **PB-17 (origem do `bit_rate`):** seguido o Data Model, que já registra a resolução (`format.bit_rate`, convertido para inteiro); `null` quando ausente ou não numérico.
+  - Stream de vídeo real sem `width`/`height`/`codec_name` também é tratado como `NO_VIDEO_STREAM` (sem esses campos não há metadados obrigatórios do `ready`).
+  - `maxBuffer` do `execFile` em 16 MiB (o padrão de 1 MiB pode estourar com muitos streams); `ACCEPTED_FORMAT_NAMES` exportado de `probe-analysis.ts`.
 
 ### SI-03.24 — Implementar ffmpeg do worker (thumbnail e playback.mp4)
-- **Status:** pending
-- **Tests:** —
-- **Observations:** none
+- **Status:** completed
+- **Tests:** 24/24 passing (ffmpeg-args.spec.ts — 17 unit: posição do frame em 5 durações (< 1 s → `0`, ≥ 1 s → 10%), `-ss` antes de `-i`, `-map` do `idxVideo`, um frame, filtro `scale='min(1280,iw)':-2`, `canRemux` em 5 combinações, remux com `-c copy` + `+faststart`, transcode `libx264 veryfast crf 23` + AAC 128k, mapeamento exato por índice, sem áudio → só `-map` do vídeo e sem `-c:a`; ffmpeg.integration-spec.ts — 7 com ffmpeg real sobre fixtures no MinIO via URL interna: `h264-aac.mp4` (sem faststart na entrada) → MP4 H.264/AAC com `moov` antes de `mdat` e `bit_rate`/`profile` do vídeo inalterados (remux), `vp9-opus.webm` → H.264/AAC faststart de 2 s ±0,1, entrada sem áudio → MP4 só com vídeo, thumbnail JPEG decodificável 320×180, capa no `index` 0 → playback e thumbnail do stream 1, ffmpeg rc 0 sem saída → `FfmpegFailedError`, entrada ilegível → `FfmpegFailedError`). Verde em 2 execuções seguidas. `tsc --noEmit` 0, ESLint limpo.
+- **Observations:**
+  - Context7 não consultado: nenhuma biblioteca — CLI `ffmpeg` 5.1 da imagem via `execFile` assíncrono, sem shell; flags conferidas executando o ffmpeg nas fixtures dentro do container.
+  - **ffmpeg pode sair com código 0 sem escrever a saída** ("Output file is empty, nothing was encoded", ex.: seek além do fim ou frame não decodificável). `runFfmpeg` confere que o arquivo de saída existe e não está vazio; senão lança `FfmpegFailedError` (erro transitório, como a saída ≠ 0). Coberto por teste (seek em 100 s numa entrada de 2 s).
+  - **Entrada "capa no `index` 0" do teste:** nem o muxer MP4 nem o Matroska do ffmpeg 5.1 mantêm um `attached_pic = 1` no índice 0 (o MP4 move a capa para o fim; no MKV vira anexo). O teste monta um MP4 com uma faixa MJPEG 64×64 comum no índice 0 e passa `idxVideo = 1` — o que esta camada garante é mapear o índice que a análise escolheu; a regra de pular `attached_pic` está coberta no `probe-analysis.spec.ts` (SI-03.23). Um MKV com faixa MJPEG no índice 0 deixava o seek de entrada sem frame ("keyframes not correctly marked"), o que expôs o caso de saída vazia acima.
+  - `MediaSelection` (= `idxVideo`/`idxAudio`/`metadata` do aceite do probe) é a entrada dos construtores; constantes do thumbnail e do transcode exportadas de `ffmpeg-args.ts`. Thumbnail com `-q:v 2` e `-f image2`; playback com `-f mp4` explícito.
 
 ### SI-03.25 — Implementar VideoProcessor (consumo do job, saídas e transições finais)
-- **Status:** pending
-- **Tests:** —
-- **Observations:** none
+- **Status:** completed
+- **Tests:** 25/25 passing (video.processor.spec.ts — 19 unit com dependências mockadas: guarda de início em 4 casos (vídeo ausente, `ready`, `failed`, tentativa antiga) sem scratch/storage/escrita, aceite com saídas e `markReady(id, attempt, …)`, uploads antes do update, `markReady` com 0 linhas → descartado sem erro, rejeição `NO_VIDEO_STREAM` com delete e `UnrecoverableError`, delete falhando mantém o `UnrecoverableError`, `markFailed` com 0 linhas → sem delete e sem erro, falha do probe com original legível → `UNSUPPORTED_FORMAT`, com o 2º `HeadObject` falhando → transitório, transitório nas execuções 1 e 2 sem marcar, última execução → `PROCESSING_ERROR` antes de relançar, `isLastAttempt` em 4 casos; video.processor.integration-spec.ts — 6 contra Postgres + MinIO + ffmpeg reais com `process` chamado com jobs de teste: `h264-aac.mp4` → `ready` com metadados, chaves e objetos `video/mp4`/`image/jpeg`; tentativa ≠ `processing_attempt` e vídeo fora de `processing` → sucesso sem tocar linha nem storage; `audio-only.m4a` → `NO_VIDEO_STREAM`, original removido, `UnrecoverableError`; `truncated.mp4` → `UNSUPPORTED_FORMAT`; original ausente → transitório nas execuções 1 e 2 e `PROCESSING_ERROR` na 3ª; em todos, o scratch fica vazio depois do job). Suíte `src/worker` inteira 78/78. `tsc --noEmit` 0, ESLint limpo.
+- **Observations:**
+  - Context7: `/nestjs/docs.nestjs.com` (`@Processor(name, workerOptions)`, `WorkerHost`, `@OnWorkerEvent`, `createApplicationContext` + `enableShutdownHooks`) e `/taskforcesh/bullmq` (sem índice para `6.7.10`; servida a doc atual) — `UnrecoverableError`, `enableOfflineQueue`. Semântica de `attemptsMade` (falhas anteriores; `0` na 1ª execução) conferida no `job.d.ts` instalado.
+  - **Smoke no container:** depois do restart do `video-worker`, o Redis mostra a conexão bloqueante do consumidor (`bzpopmin`); um job fantasma adicionado à fila real foi consumido pelo container e terminou `completed` com `returnvalue = skipped-stale-job`. Ou seja, o consumidor funciona herdando a conexão `enableOfflineQueue: false` da fila do produtor (ver observação do SI-03.22).
+  - "Retentado até a 3ª tentativa" é verificado chamando `process` com `attemptsMade` 0, 1 e 2 e `opts` = `VIDEO_PROCESSING_JOB_OPTIONS`, sem passar pelo BullMQ — o backoff real (30 s + 60 s) deixaria o teste lento. O pipeline com o BullMQ real fica no E2E do SI-03.26.
+  - Resultado do job (`returnvalue`) tipado como `VideoJobOutcome` (`ready` | `skipped-stale-job` | `discarded-final-update`), útil para diagnóstico na fila.
+  - O `catch` do delete best-effort só registra em log, sem relançar — permitido pela regra `nestjs-services` para jobs em segundo plano; o job ainda termina com `UnrecoverableError(code)`.
+  - Chaves das saídas: `playbackKeyFor` / `thumbnailKeyFor` adicionadas a `src/videos/videos.constants.ts`, ao lado de `originalKeyFor` (gravadas nas colunas pelo `markReady`; leitores continuam usando as colunas).
+  - A falha transitória registra no log do worker a execução (`run n/3`) e a causa; o detalhe técnico nunca vai para a linha do vídeo.
+  - **Falhas de infraestrutura simuladas pela infraestrutura (instrução do usuário, mesmo padrão dos SIs 03.7–03.18):** nenhum código da aplicação mockado nos testes de integração. O cenário transitório usa um original realmente ausente do MinIO (`HeadObject` → 404 real); a falha do probe usa `truncated.mp4` real. Os ramos "storage fora no 2º `HeadObject`" e "delete best-effort falhando" ficaram no teste unitário, porque não há como derrubar o storage só entre duas chamadas do mesmo job sem mockar; se for preciso cobri-los na integração, o caminho é o `createTestS3ClientUnreachableFor(...)` do SI-03.17 aplicado ao `STORAGE_S3_CLIENT.INTERNAL`.
 
 ### SI-03.26 — E2E do pipeline completo (upload → processamento → streaming e download)
-- **Status:** pending
-- **Tests:** —
-- **Observations:** none
+- **Status:** completed
+- **Tests:** 3/3 passing (test/videos-pipeline.e2e-spec.ts: caminho feliz `h264-aac.mp4` — initiate → part-urls → `PUT` direto no MinIO → complete `202` → `GET /videos/:slug` até `ready` com duração ≈ 2 s, 320×180, `h264` → playback com `Range: bytes=0-1023` → `206` de 1024 bytes → download `200` com `Content-Disposition: attachment; filename="{slug}.mp4"`; dois initiates seguidos → slugs diferentes, cada um resolve só o próprio vídeo; `not-video.pdf` → complete `422 INVALID_CONTENT`, vídeo `failed` + `INVALID_CONTENT`, nenhum job). Verde em 4 execuções seguidas, ~3,5 s por execução, Jest encerra sem handles abertos. `tsc --noEmit` 0, ESLint limpo. **Regressão do lote (SI-03.22–26 + as duas correções):** `npm test -- --runInBand` 46 suítes / 459 testes; `npm run test:e2e -- --runInBand` 12 suítes / 110 testes — tudo verde.
+- **Observations:**
+  - O consumidor roda no mesmo processo do teste com o **`WorkerModule` real** (`Test.createTestingModule({ imports: [WorkerModule] })` + `init()`), sobrescrevendo só o bucket (`TEST_BUCKET`), o `scratchDir` (`mkdtemp`) e o token da fila por uma `Queue` sob `TEST_QUEUE_PREFIX` sem `enableOfflineQueue: false` — o explorer do `@nestjs/bullmq` cria o `Worker` com a conexão e o `prefix` dessa fila, então o job do complete (enfileirado pela fila de teste da API) é consumido pelo BullMQ real, sem tocar as chaves `bull:` da aplicação.
+  - AC "bytes só entre cliente e MinIO": a URL da parte é conferida contra a origem de `S3_PUBLIC_ENDPOINT` (não a API), o `PUT` vai pelo `sendPresignedRequest`, e todo corpo enviado à API é registrado — o maior tem < 1 KiB, contra um arquivo de > 10 KiB.
+  - Espera do `ready` por polling de `GET /videos/:slug` (250 ms, teto de 30 s); na prática < 1 s.
+  - **Fora do escopo (pré-existente):** `npm run test:e2e` é `jest --config ./test/jest-e2e.json`, **sem** `--runInBand` (nem `maxWorkers: 1` no `jest-e2e.json`), embora o `nestjs-project/CLAUDE.md` diga que já está configurado e os Deliverables usem esse comando. Rodado sem a flag, as suítes compartilham banco/bucket em paralelo e 49 de 110 testes falham (inclusive `auth.e2e-spec.ts`); com `-- --runInBand`, 110/110. O script já estava assim no `HEAD`. Vale uma tarefa separada (adicionar `--runInBand` ao script ou `maxWorkers: 1` ao config).
+  - Verificação final da fase (build, lint global, suítes completas pelos comandos dos Deliverables) não executada nesta sessão — fica para o próximo passo do `/implement`.

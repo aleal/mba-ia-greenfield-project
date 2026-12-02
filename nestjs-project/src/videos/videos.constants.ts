@@ -36,6 +36,16 @@ export function originalKeyFor(videoId: string): string {
   return `videos/${videoId}/original`;
 }
 
+/** Storage key of the normalized playback file written by the worker. */
+export function playbackKeyFor(videoId: string): string {
+  return `videos/${videoId}/playback.mp4`;
+}
+
+/** Storage key of the thumbnail written by the worker. */
+export function thumbnailKeyFor(videoId: string): string {
+  return `videos/${videoId}/thumbnail.jpg`;
+}
+
 /** Number of parts for a declared size: `ceil(size / UPLOAD_PART_SIZE_BYTES)`. */
 export function totalPartsFor(sizeBytes: number): number {
   return Math.ceil(sizeBytes / UPLOAD_PART_SIZE_BYTES);

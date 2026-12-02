@@ -17,6 +17,7 @@ describe('mapS3Error', () => {
     ['NoSuchUpload', MultipartUploadNotFoundError],
     ['InvalidPart', InvalidMultipartPartsError],
     ['InvalidPartOrder', InvalidMultipartPartsError],
+    ['EntityTooSmall', InvalidMultipartPartsError],
     ['NotFound', StorageObjectNotFoundError],
     ['NoSuchKey', StorageObjectNotFoundError],
   ])('should map the SDK error %s to %p', (name, ErrorClass) => {
