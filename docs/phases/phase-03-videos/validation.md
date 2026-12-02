@@ -1,12 +1,12 @@
 ---
 kind: phase
 name: phase-03-videos
-status: dirty
+status: clean
 issue_count: 0
 sources_mtime:
-  docs/phases/phase-03-videos/context.md: "2026-12-01T21:29:27-03:00"
-  docs/decisions/technical-decisions-phase-03-videos.md: "2026-12-01T21:05:26-03:00"
-  docs/decisions/technical-decisions-minio-local-image-chainguard.md: "2026-12-01T21:16:29-03:00"
+  docs/phases/phase-03-videos/context.md: "2026-12-01T21:36:15-03:00"
+  docs/decisions/technical-decisions-phase-03-videos.md: "2026-12-01T21:31:24-03:00"
+  docs/decisions/technical-decisions-minio-local-image-chainguard.md: "2026-12-01T21:31:24-03:00"
 issues:
   - id: OQ-16
     status: resolved
@@ -218,6 +218,8 @@ _None._
 ### UI Coverage Gaps
 
 _None._ _(`## UI Inventory` absent — check not applicable.)_
+
+_Iteration 23:_ I checked the OQ-16 resolution. `minio-local-image-chainguard/TD-01` is decided (A, `cgr.dev/chainguard/minio` pinned by digest, MinIO `RELEASE.2026-11-23T00-10-37Z`), and `phase-03-videos/TD-05` is now `superseded-by`. That TD is neither pending nor decided, so it raises no OQ. The storage capability stays covered by TD-03/TD-04/TD-14/TD-15 and the new TD-01. The `storage-init` bootstrap (`amazon/aws-cli` 2.x tag, `create-bucket` against `http://minio:9000`, `service_healthy` → `service_completed_successfully`, no app-side bucket creation) moved over unchanged, and it agrees with TD-04 PB-8 (`S3_BUCKET=streamtube-videos`), TD-12 (lifecycle owned by infra) and TD-14 (test bucket created by the tests). No new contradiction and no conflict with inherited TDs. Three notes for `/plan-build`, none of them an issue: (1) a few active revisions still point to the superseded TD-05 in their text. TD-04 PB-8 says "`storage-init` da revisão de TD-05", and TD-12's local-expiry revision and its PB-8 revision say "release de 2025-09 / revisão PB-8 de TD-05". The new TD-01's "Not carried over" paragraph already says how to read them: the `MINIO_API_STALE_UPLOADS_EXPIRY` check runs against the Chainguard digest, and `storage-init` comes from the new TD-01. The OQ-16 resolution chose not to add a TD-12 revision for this, so cite `minio-local-image-chainguard/TD-01` in those SIs, not TD-05. (2) `## Capability Coverage` still lists TD-05 under "Serviço de armazenamento". Ignore it when attaching TDs to SIs. (3) Chainguard images are minimal, often with no shell, `curl` or `mc`. `storage-init` depends on `minio` being `service_healthy`, so the SI that writes the MinIO `healthcheck` must use a command that exists in the pinned digest, and the Compose smoke should confirm it. Same goes for the `server /data` command and the `MINIO_API_STALE_UPLOADS_EXPIRY=48h` env on that digest.
 
 _Iteration 22:_ context.md now pulls in the ad-hoc doc `minio-local-image-chainguard` (`related_phases: [3]`), whose only TD is pending (OQ-16). I also checked the three revisions added since iteration 21. (1) TD-01 PB-15 (`REDIS_HOST` default `redis`, `REDIS_PORT` default `6379`, Joi-validated, read by `queue.config.ts` via `registerAs('queue')`, no `REDIS_URL`) matches the phase-01 config conventions and the Compose service-name networking rule. (2) TD-13 PB-16 (case-insensitive extension match, `fileName` still not persisted) matches the PB-10/IC-7 allowlist. (3) TD-11 PB-17 (`bit_rate` = ffprobe `format.bit_rate` as an integer, `null` when absent or not numeric) matches the nullable `bitRate` in `ready` from P-8. None of them adds a contradiction. Earlier notes still apply, including the missing `max(604800)` on `DELIVERY_URL_TTL_SECONDS` (iteration 17, note 1).
 
