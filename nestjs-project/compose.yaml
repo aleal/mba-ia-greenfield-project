@@ -12,6 +12,29 @@ services:
         condition: service_healthy
       mailpit:
         condition: service_started
+      redis:
+        condition: service_healthy
+      storage-init:
+        condition: service_completed_successfully
+
+  # Video processing worker (same codebase, own entrypoint `src/worker/main.ts`,
+  # no HTTP server). Builds into `dist-worker/` so it never races the API's `dist/`.
+  # Scratch lives on its own named volume, not mounted by `nestjs-api`.
+  video-worker:
+    build:
+      context: .
+      dockerfile: Dockerfile.dev
+    command: ["npm", "run", "start:worker"]
+    volumes:
+      - .:/home/node/app
+      - worker-scratch:/var/lib/streamtube/scratch
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      storage-init:
+        condition: service_completed_successfully
 
   db:
     image: postgres:17
@@ -33,4 +56,69 @@ services:
       - "1025:1025"
       - "8025:8025"
 
+  redis:
+    image: redis:7.4-alpine
+    command: ["redis-server", "--appendonly", "yes", "--maxmemory-policy", "noeviction"]
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
 
+  # Local S3 stand-in (dev/test only, never exposed to the internet).
+  # Image: Chainguard community rebuild of MinIO, pinned by digest because there is
+  # no downloadable official MinIO server image anymore and the Chainguard free tier
+  # only publishes `latest` (no release tags). Never use `latest` here.
+  # Digest contains MinIO RELEASE.2026-11-23T00-10-37Z (multi-arch amd64/arm64),
+  # verified on 2026-12-01 (minio-local-image-chainguard/TD-01).
+  # To update: resolve the new digest of cgr.dev/chainguard/minio:latest, replace it
+  # below and repeat the Compose smoke (minio healthy, storage-init exit 0, minio --version).
+  minio:
+    image: cgr.dev/chainguard/minio@sha256:3d31f083d667321d205e35b7aa3cb924677b65428b52843d158a38c2a204070a
+    # The image has entrypoint /usr/bin/minio and no default Cmd; runs as nonroot 65532.
+    command: ["server", "/data"]
+    ports:
+      - "9000:9000"
+    environment:
+      - MINIO_ROOT_USER=${S3_ACCESS_KEY_ID}
+      - MINIO_ROOT_PASSWORD=${S3_SECRET_ACCESS_KEY}
+      # Incomplete multipart uploads expire after 48h (cleanup interval left at default).
+      - MINIO_API_STALE_UPLOADS_EXPIRY=48h
+    volumes:
+      - minio-data:/data
+    healthcheck:
+      test: ["CMD", "mc", "ready", "local"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  # One-shot bucket creation. The application never calls CreateBucket nor
+  # PutBucketLifecycleConfiguration; in production both are infrastructure-owned.
+  storage-init:
+    image: amazon/aws-cli:2.43.1
+    depends_on:
+      minio:
+        condition: service_healthy
+    environment:
+      - AWS_ACCESS_KEY_ID=${S3_ACCESS_KEY_ID}
+      - AWS_SECRET_ACCESS_KEY=${S3_SECRET_ACCESS_KEY}
+      - AWS_DEFAULT_REGION=${S3_REGION}
+      - S3_BUCKET=${S3_BUCKET}
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        out=$$(aws s3api create-bucket --bucket "$$S3_BUCKET" --endpoint-url http://minio:9000 2>&1)
+        rc=$$?
+        if [ $$rc -eq 0 ]; then echo "bucket $$S3_BUCKET created"; exit 0; fi
+        case "$$out" in
+          *BucketAlreadyOwnedByYou*) echo "bucket $$S3_BUCKET already exists"; exit 0 ;;
+        esac
+        echo "$$out" >&2
+        exit $$rc
+
+volumes:
+  redis-data:
+  minio-data:
+  worker-scratch:

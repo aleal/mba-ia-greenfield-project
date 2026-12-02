@@ -7,6 +7,15 @@ export abstract class DomainException extends Error {
     super(message);
     this.name = this.constructor.name;
   }
+
+  /**
+   * The `message` field of the response envelope. A single string by
+   * default; exceptions answered as `VALIDATION_ERROR` override it with a
+   * list, matching the envelope the `ValidationPipe` produces.
+   */
+  get responseMessage(): string | string[] {
+    return this.message;
+  }
 }
 
 export class EmailAlreadyExistsException extends DomainException {
