@@ -13,6 +13,9 @@ docker compose ps   # all services must show status "running"
 Then verify each infrastructure service is actually ready to accept connections — not just running:
 
 - **PostgreSQL:** `docker compose exec db pg_isready -U streamtube` — expect `accepting connections`
+- **Redis:** `docker compose exec redis redis-cli ping` — expect `PONG` (AOF on: `redis-cli config get appendonly` → `yes`)
+- **MinIO:** `docker compose ps minio` shows `(healthy)` (healthcheck `mc ready local`)
+- **storage-init:** `docker compose ps -a storage-init` shows `Exited (0)` — the bucket `$S3_BUCKET` exists. Re-running `docker compose up storage-init` is idempotent (an existing bucket counts as success).
 
 Only start the NestJS dev server (`npm run start:dev`) when the user **explicitly** asks to run the application — never as part of "start the environment".
 
@@ -34,6 +37,9 @@ docker compose exec nestjs-api npm run start:dev
 Services:
 - `nestjs-api` — NestJS API, port `3000`
 - `db` — PostgreSQL 17, port `5432`, database `streamtube`, user/password `streamtube`
+- `redis` — Redis 7.4 (BullMQ queue), AOF persistence + `noeviction`, not published to the host
+- `minio` — local S3 stand-in, port `9000`, credentials `S3_ACCESS_KEY_ID` / `S3_SECRET_ACCESS_KEY`; stale multipart uploads expire after 48h (`MINIO_API_STALE_UPLOADS_EXPIRY`)
+- `storage-init` — one-shot (`amazon/aws-cli` pinned 2.x tag) that creates the `S3_BUCKET` bucket; `nestjs-api` waits for it to complete successfully
 
 All verification and teardown commands run on the **host machine**:
 
@@ -51,6 +57,14 @@ docker compose logs db
 # Tear down the entire environment
 docker compose down
 ```
+
+### MinIO image
+
+There is no downloadable official MinIO server image anymore. `minio` uses the Chainguard community rebuild **pinned by digest** (`cgr.dev/chainguard/minio@sha256:...`) — the Chainguard free tier only publishes `latest`, so never reference `latest` in `compose.yaml`. The comment above the service records the MinIO release inside the digest and the verification date. To re-pin: `docker pull cgr.dev/chainguard/minio:latest`, take the new `RepoDigests` entry, replace the digest, update the comment, then repeat the smoke: `minio` healthy, `storage-init` exits 0, `docker compose exec minio minio --version`.
+
+### Object storage in production
+
+The bucket and the lifecycle rule `AbortIncompleteMultipartUpload` (2 days) are **infrastructure responsibilities** in production. The application never calls `CreateBucket` nor `PutBucketLifecycleConfiguration`; locally, `storage-init` creates the bucket and `MINIO_API_STALE_UPLOADS_EXPIRY` plays the role of the lifecycle rule.
 
 ## Commands
 

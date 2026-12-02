@@ -8,6 +8,19 @@ import {
   TokenExpiredException,
   TokenReuseDetectedException,
 } from '../exceptions/domain.exception';
+import type { DomainException } from '../exceptions/domain.exception';
+import {
+  InvalidContentException,
+  InvalidSizeException,
+  InvalidUploadPartsException,
+  QueueUnavailableException,
+  StorageUnavailableException,
+  UploadExpiredException,
+  VideoNotFoundException,
+  VideoNotInUploadException,
+  VideoNotReadyException,
+  VideoNotReprocessableException,
+} from '../../videos/exceptions/video.exceptions';
 
 describe('DomainExceptionFilter', () => {
   let filter: DomainExceptionFilter;
@@ -97,5 +110,97 @@ describe('DomainExceptionFilter', () => {
       error: 'TOKEN_REUSE_DETECTED',
       message: expect.any(String) as string,
     });
+  });
+
+  describe('video catalog exceptions', () => {
+    it.each<[string, number, string, () => DomainException]>([
+      [
+        'VideoNotFoundException',
+        404,
+        'VIDEO_NOT_FOUND',
+        () => new VideoNotFoundException(),
+      ],
+      [
+        'VideoNotInUploadException',
+        409,
+        'VIDEO_NOT_IN_UPLOAD',
+        () => new VideoNotInUploadException(),
+      ],
+      [
+        'UploadExpiredException',
+        410,
+        'UPLOAD_EXPIRED',
+        () => new UploadExpiredException(),
+      ],
+      [
+        'InvalidUploadPartsException',
+        400,
+        'INVALID_UPLOAD_PARTS',
+        () => new InvalidUploadPartsException(),
+      ],
+      [
+        'InvalidSizeException',
+        422,
+        'INVALID_SIZE',
+        () => new InvalidSizeException(),
+      ],
+      [
+        'InvalidContentException',
+        422,
+        'INVALID_CONTENT',
+        () => new InvalidContentException(),
+      ],
+      [
+        'VideoNotReprocessableException',
+        409,
+        'VIDEO_NOT_REPROCESSABLE',
+        () => new VideoNotReprocessableException(),
+      ],
+      [
+        'VideoNotReadyException',
+        409,
+        'VIDEO_NOT_READY',
+        () => new VideoNotReadyException(),
+      ],
+      [
+        'QueueUnavailableException',
+        503,
+        'QUEUE_UNAVAILABLE',
+        () => new QueueUnavailableException(),
+      ],
+      [
+        'StorageUnavailableException',
+        503,
+        'STORAGE_UNAVAILABLE',
+        () => new StorageUnavailableException(),
+      ],
+    ])('maps %s to %i with %s', (_name, status, errorCode, build) => {
+      filter.catch(build(), mockHost);
+
+      expect(mockStatus).toHaveBeenCalledWith(status);
+      expect(mockJson).toHaveBeenCalledWith({
+        statusCode: status,
+        error: errorCode,
+        message: expect.any(String) as string,
+      });
+    });
+
+    it.each<[string, () => DomainException]>([
+      ['StorageUnavailableException', () => new StorageUnavailableException()],
+      ['QueueUnavailableException', () => new QueueUnavailableException()],
+    ])(
+      'keeps the %s message generic (no infrastructure detail)',
+      (_name, build) => {
+        filter.catch(build(), mockHost);
+
+        const [[body]] = mockJson.mock.calls as [[{ message: string }]];
+        expect(body.message).not.toMatch(
+          /minio|redis|s3|bucket|videos\/|:\d{2,5}|ECONNREFUSED|ENOTFOUND|Error/i,
+        );
+        expect(body.message).not.toContain(
+          process.env.S3_BUCKET ?? 'streamtube-videos',
+        );
+      },
+    );
   });
 });

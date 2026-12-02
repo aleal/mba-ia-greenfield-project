@@ -28,6 +28,12 @@ export function createTestDataSource(
 export async function cleanAllTables(dataSource: DataSource): Promise<void> {
   await dataSource.query('DELETE FROM "refresh_tokens"');
   await dataSource.query('DELETE FROM "verification_tokens"');
+  // Suites whose DataSource does not load `Video` may run on a schema without
+  // the table (synchronize only creates the entities it knows).
+  const [{ has_videos }] = await dataSource.query<{ has_videos: boolean }[]>(
+    `SELECT to_regclass('public.videos') IS NOT NULL AS has_videos`,
+  );
+  if (has_videos) await dataSource.query('DELETE FROM "videos"');
   await dataSource.query('DELETE FROM "channels"');
   await dataSource.query('DELETE FROM "users"');
 }
