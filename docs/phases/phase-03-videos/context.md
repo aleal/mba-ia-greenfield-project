@@ -3,7 +3,8 @@ kind: phase
 name: phase-03-videos
 sources_mtime:
   docs/project-plan.md: "2026-12-01T15:51:02-03:00"
-  docs/decisions/technical-decisions-phase-03-videos.md: "2026-12-01T20:48:22-03:00"
+  docs/decisions/technical-decisions-phase-03-videos.md: "2026-12-01T21:05:26-03:00"
+  docs/decisions/technical-decisions-minio-local-image-chainguard.md: "2026-12-01T21:16:29-03:00"
   docs/decisions/technical-decisions-openapi-docs-nestjs.md: "2026-12-01T15:52:26-03:00"
   docs/phases/phase-01-configuracao-base/context.md: "2026-12-01T15:52:26-03:00"
   docs/phases/phase-02-auth/context.md: "2026-12-01T15:52:26-03:00"
@@ -33,60 +34,62 @@ sources_mtime:
 
 **Deliverables:** upload de até 10GB funcional, processamento automático do vídeo, streaming funcionando, URLs únicas geradas.
 
-**Affected subprojects:** _None named explicitly in the phase body._
+**Affected subprojects:** _None explicitly mentioned in the phase 03 section._ The section names no subproject paths and has no `Subprojetos:` line.
 
 **Deferred subprojects:** _None._
 
-**Sequencing notes:** "> Depende de: Fase 01, Fase 02". Intro sentence: "Upload de arquivos grandes sem travar o sistema, processamento automático do vídeo e geração de URL única."
+**Sequencing notes:** "> Depende de: Fase 01, Fase 02". There are no notes on deferred passes. Intro sentence: "Upload de arquivos grandes sem travar o sistema, processamento automático do vídeo e geração de URL única."
 
 **Neighbors (for boundary detection only):**
 
-- **Phase 02:** Cadastro, Login e Gerenciamento de Conta (> Depende de: Fase 01)
-- **Phase 04:** Gerenciamento de Vídeos e Canal (> Depende de: Fase 02, Fase 03)
+- **Phase 02:** Fase 02 — Cadastro, Login e Gerenciamento de Conta. Fluxo completo de criação de conta, confirmação por e-mail, login, logout e recuperação de senha.
+- **Phase 04:** Fase 04 — Gerenciamento de Vídeos e Canal (Depende de: Fase 02, Fase 03). Edição das informações do vídeo, fluxo de rascunho e publicação, painel de administração do canal e página pública.
 
 ## Decisions Index
 
 | Ref | Source | Scope | Topic | Status | Decision | Libraries |
 |-----|--------|-------|-------|--------|----------|-----------|
 | phase-03-videos/TD-01 | phase | Backend | Processing Queue Technology | decided | A (BullMQ + Redis via @nestjs/bullmq) | @nestjs/bullmq, bullmq |
-|     └─ Last revision: 2026-12-01 — Fixa a imagem do Redis no Compose (P-1): `redis:7.4-alpine`, appendonly yes, vol… | | | | | | |
+|     └─ Last revision: 2026-12-01 — Fixa as variáveis de ambiente da conexão Redis do BullMQ (PB-15): REDIS_HOST… | | | | | | |
 | phase-03-videos/TD-02 | phase | Cross-layer | Upload Protocol for up to 10GB with Resume | decided | A (S3 multipart, presigned part URLs, direct-to-storage) | @aws-sdk/client-s3, @aws-sdk/s3-request-presigner |
-|     └─ Last revision: 2026-12-01 — Mantém o parts[] obrigatório no complete retomado: ignorado na retomada (IC-8), mas validado; o cliente reenvia a mesma lis… | | | | | | |
-| phase-03-videos/TD-03 | phase | Backend | Bucket and Object Key Layout | decided | A (single private bucket; keys videos/{videoUuid}/…) | — |
-|     └─ Last revision: 2026-12-01 — Persiste as chaves de storage na linha do vídeo (original_key, playback_key, thu… | | | | | | |
+|     └─ Last revision: 2026-12-01 — Mantém o parts[] obrigatório no complete retomado (nota da iteração 20 do pla… | | | | | | |
+| phase-03-videos/TD-03 | phase | Backend | Bucket and Object Key Layout | decided | A (single private bucket; videos/{videoUuid}/… keys) | — |
+|     └─ Last revision: 2026-12-01 — Persiste as chaves de storage na linha do vídeo em vez de derivá-las do UUID n… | | | | | | |
 | phase-03-videos/TD-04 | phase | Backend | Storage Endpoint Resolution for Presigned URLs (Docker vs… | decided | A (internal S3_ENDPOINT + S3_PUBLIC_ENDPOINT) | @aws-sdk/client-s3, @aws-sdk/s3-request-presigner |
-|     └─ Last revision: 2026-12-01 — Aplica o erro de indisponibilidade do storage (P-3): 503 STORAGE_UNAVAILABLE, es… | | | | | | |
+|     └─ Last revision: 2026-12-01 — Aplica o erro de indisponibilidade do storage (P-3; regra na revisão P-3 de TD… | | | | | | |
 | phase-03-videos/TD-05 | phase | Repo-wide | Local MinIO Image Source | decided | A (last official MinIO image, pinned) | — |
-|     └─ Last revision: 2026-12-01 — Fixa as imagens do ambiente local (PB-8): MinIO release 2025-09 por tag; aws-cli… | | | | | | |
-| phase-03-videos/TD-06 | phase | Backend | Video Worker Runtime Topology | decided | A (same codebase, separate entrypoint + own Compose container with ffmpeg) | — |
-|     └─ Last revision: 2026-12-01 — Adia os Dockerfiles de produção (PB-11): worker usa a imagem do Dockerfile.dev n… | | | | | | |
-| phase-03-videos/TD-07 | phase | Backend | FFmpeg Integration and Input Access | decided | A (execFile ffprobe/ffmpeg with presigned-URL input) | — |
-|     └─ Last revision: 2026-12-01 — Ajusta o mapeamento P-5 (IC-9): -map 0:{idxVideo} e, se houver áudio, -map 0:{… | | | | | | |
-| phase-03-videos/TD-08 | phase | Cross-layer | Unique Public Video Identifier (URL Slug) | decided | A (random 11-char base64url slug, unique constraint, retry on collision) | — |
-| phase-03-videos/TD-09 | phase | Cross-layer | Playback Format for Streaming | decided | B (single normalized MP4 H.264/AAC +faststart; remux or transcode) | — |
-|     └─ Last revision: 2026-12-01 — Ajusta o mapeamento de playback.mp4 (IC-9): -map 0:{idxVideo} e, se houver áud… | | | | | | |
-| phase-03-videos/TD-10 | phase | Cross-layer | Delivery Mechanism for Streaming and Download | decided | A (short-lived presigned GET URLs; download via Content-Disposition: attachment; file playback.mp4) | @aws-sdk/s3-request-presigner |
-|     └─ Last revision: 2026-12-01 — Aplica o throttling das rotas de vídeo (P-2): playback/download sob @Throttle 12… | | | | | | |
-| phase-03-videos/TD-11 | phase | Cross-layer | Video Status Model | decided | B (orthogonal processing_status; visibility column in phase 04) | — |
-|     └─ Last revision: 2026-12-01 — Precisa NO_VIDEO_STREAM (IC-10): sem stream de vídeo com attached_pic = 0 (só capa) ou duração ≤ 0; permanente, sem r… | | | | | | |
-| phase-03-videos/TD-12 | phase | Backend | Processing Failure and Abandoned-Upload Policy | decided | A (3 attempts, exp. backoff from 30s; permanent errors fail fast; reprocess endpoint; lifecycle aborts multipart after 2 days) | bullmq, @aws-sdk/client-s3 |
-|     └─ Last revision: 2026-12-01 — Fixa o limite de tempo do enfileiramento no reprocessamento (PB-13): 503 QUEUE_U… | | | | | | |
-| phase-03-videos/TD-13 | phase | Cross-layer | Upload Input Acceptance Policy and Content Validation | decided | B (MIME allowlist + size 1B–10GiB at initiate; 4KB signature check at complete → 422; ffprobe final authority) | — |
-|     └─ Last revision: 2026-12-01 — Conta só streams de vídeo não-capa no ffprobe (IC-10): ≥1 stream com attached_pic = 0; só capa → NO_VIDEO_STREAM per… | | | | | | |
-| phase-03-videos/TD-14 | phase | Backend | Test Strategy for the Queue Consumer, Video Worker and FFm… | decided | A (pyramid on real Compose infra + real ffmpeg + committed tiny fixtures; ffmpeg in Dockerfile.dev) | — |
-|     └─ Last revision: 2026-12-01 — Fixa a imagem do worker nos testes (PB-11): worker usa a imagem do Dockerfile.de… | | | | | | |
-| phase-03-videos/TD-15 | phase | Backend | Worker Output Write Path (Scratch Disk and Upload of playba… | decided | A (per-container scratch volume WORKER_SCRATCH_DIR + per-job dir; uploads via lib-storage Upload, 64 MiB parts) | @aws-sdk/lib-storage, @aws-sdk/client-s3 |
-|     └─ Last revision: 2026-12-01 — Fixa o caminho de scratch no ambiente local (PB-8): WORKER_SCRATCH_DIR=/var/lib/… | | | | | | |
+|     └─ Last revision: 2026-12-01 — Fixa as imagens do ambiente local (PB-8): o MinIO usa a última release oficia… | | | | | | |
+| phase-03-videos/TD-06 | phase | Backend | Video Worker Runtime Topology | decided | A (same codebase, separate entrypoint + own container w/ ffmpeg) | — |
+|     └─ Last revision: 2026-12-01 — Adia os Dockerfiles de produção (PB-11): as imagens de produção da API (sem ff… | | | | | | |
+| phase-03-videos/TD-07 | phase | Backend | FFmpeg Integration and Input Access | decided | A (execFile ffprobe/ffmpeg, presigned-URL input) | — |
+|     └─ Last revision: 2026-12-01 — Ajusta o mapeamento da revisão P-5 (IC-9), opção (b): o worker escolhe no JSON… | | | | | | |
+| phase-03-videos/TD-08 | phase | Cross-layer | Unique Public Video Identifier (URL Slug) | decided | A (random 11-char base64url slug, unique + retry) | — |
+| phase-03-videos/TD-09 | phase | Cross-layer | Playback Format for Streaming | decided | B (single normalized MP4 H.264/AAC +faststart) | — |
+|     └─ Last revision: 2026-12-01 — Ajusta o mapeamento da saída playback.mp4 (IC-9; regra na revisão IC-9 de TD-0… | | | | | | |
+| phase-03-videos/TD-10 | phase | Cross-layer | Delivery Mechanism for Streaming and Download | decided | A (short-lived presigned GET URLs; attachment for download) | @aws-sdk/s3-request-presigner |
+|     └─ Last revision: 2026-12-01 — Aplica o throttling das rotas de vídeo (P-2; regra na revisão P-2 de TD-02): G… | | | | | | |
+| phase-03-videos/TD-11 | phase | Cross-layer | Video Status Model | decided | B (orthogonal processing_status) | — |
+|     └─ Last revision: 2026-12-01 — Fixa a origem de bit_rate (PB-17; revisão AMB-4): a coluna guarda o format.bi… | | | | | | |
+| phase-03-videos/TD-12 | phase | Backend | Processing Failure and Abandoned-Upload Policy | decided | A (3 attempts exp. backoff; reprocess endpoint; lifecycle 2d) | bullmq, @aws-sdk/client-s3 |
+|     └─ Last revision: 2026-12-01 — Fixa o limite de tempo do enfileiramento no reprocessamento (PB-13; regra na r… | | | | | | |
+| phase-03-videos/TD-13 | phase | Cross-layer | Upload Input Acceptance Policy and Content Validation | decided | B (declared allowlist + signature check + ffprobe authority) | — |
+|     └─ Last revision: 2026-12-01 — Fixa a comparação da extensão do fileName no initiate (PB-16): a extensão é co… | | | | | | |
+| phase-03-videos/TD-14 | phase | Backend | Test Strategy for Queue Consumer, Video Worker and FFmpeg… | decided | A (pyramid on real Compose infra + real ffmpeg + fixtures) | — |
+|     └─ Last revision: 2026-12-01 — Fixa a imagem do worker nos testes (PB-11; detalhes na revisão PB-11 de TD-06)… | | | | | | |
+| phase-03-videos/TD-15 | phase | Backend | Worker Output Write Path (Scratch Disk and Upload of …) | decided | A (dedicated scratch volume + lib-storage Upload 64 MiB parts) | @aws-sdk/lib-storage, @aws-sdk/client-s3 |
+|     └─ Last revision: 2026-12-01 — Fixa o caminho de scratch no ambiente local (PB-8): WORKER_SCRATCH_DIR=/var/li… | | | | | | |
+| minio-local-image-chainguard/TD-01 | ad-hoc | Repo-wide | Local MinIO Image Source — Chainguard rebuild pinned by… | pending | — | — |
 
 _Source files:_
 
 - phase-03-videos — `docs/decisions/technical-decisions-phase-03-videos.md` (scope_type: phase, related_phases: [3])
+- minio-local-image-chainguard — `docs/decisions/technical-decisions-minio-local-image-chainguard.md` (scope_type: ad-hoc, related_phases: [3])
 
 ## Capability Coverage
 
 | Capability (from project-plan.md) | Covered by |
 |-----------------------------------|------------|
-| Serviço de armazenamento de arquivos (vídeos e thumbnails) | phase-03-videos/TD-03, phase-03-videos/TD-04, phase-03-videos/TD-05, phase-03-videos/TD-14, phase-03-videos/TD-15 |
+| Serviço de armazenamento de arquivos (vídeos e thumbnails) | phase-03-videos/TD-03, phase-03-videos/TD-04, phase-03-videos/TD-05, phase-03-videos/TD-14, phase-03-videos/TD-15, minio-local-image-chainguard/TD-01 |
 | Serviço de processamento em segundo plano (filas) | phase-03-videos/TD-01, phase-03-videos/TD-14 |
 | Upload de vídeos com suporte a arquivos de até 10GB sem impacto na performance | phase-03-videos/TD-02, phase-03-videos/TD-04, phase-03-videos/TD-12, phase-03-videos/TD-13 |
 | Pré-cadastro automático do vídeo como rascunho ao iniciar o upload | phase-03-videos/TD-11 |
@@ -108,6 +111,7 @@ _Source files:_
 - 2026-12-01 — Ajusta o alvo da compensação de enfileiramento no **complete** (IC-4), opção (b), substituindo o `processing → draft` da revisão AMB-13 acima: se o `add` do job falhar depois do `CompleteMultipartUpload` e do update condicional `draft → processing`, o update condicional compensatório (só aplica se o vídeo ainda estiver em `processing`) leva o vídeo para **`failed` com `processing_error_code = PROCESSING_ERROR`** — transição (4) `processing → failed` de TD-11, já permitida — e **não** de volta para `draft`. A resposta continua **503** `QUEUE_UNAVAILABLE`. O objeto montado permanece no storage na chave de TD-03; o cliente se recupera pelo endpoint de reprocessamento de TD-12 (o vídeo fica elegível por ter `PROCESSING_ERROR`), que já tem a sua própria compensação de enqueue (volta a `failed` + `PROCESSING_ERROR`). Nenhum reenvio de bytes é necessário. Um novo complete sobre esse vídeo cai na regra de TD-02 (revisão AMB-11) para vídeo fora de `draft` → 409 `VIDEO_NOT_IN_UPLOAD`. A compensação do reprocessamento (TD-12, revisão AMB-13) fica inalterada. _Rationale:_ depois do `CompleteMultipartUpload` o `uploadId` já foi consumido; voltar para `draft` faria o complete repetido receber `NoSuchUpload` → 410 `UPLOAD_EXPIRED` e forçaria o reenvio de até 10 GiB por uma falha transitória do Redis (contrariando TD-12), além de deixar o objeto montado órfão. Levar para `failed` + `PROCESSING_ERROR` reaproveita o objeto e o caminho de reprocessamento existente, sem nova transição na máquina de estados.
 - 2026-12-01 — Fixa o limite de tempo do enfileiramento (PB-13): o `add` do job no BullMQ tem limite de **5000 ms**, configurável por **`QUEUE_ENQUEUE_TIMEOUT_MS`** (inteiro positivo, em milissegundos, padrão `5000`, validado no schema Joi do `ConfigModule` como as demais chaves de phase-01-configuracao-base). Estourado o limite ou com erro de conexão, a API trata o `add` como falho, aplica a compensação das revisões AMB-13 e IC-4 desta TD (complete e reprocessamento terminam em `failed` + `PROCESSING_ERROR`) e responde **503** `QUEUE_UNAVAILABLE`. A conexão Redis do **produtor** (a `Queue` usada pela API) usa **`enableOfflineQueue: false`**, para o `add` falhar na hora quando o Redis está fora em vez de ficar retido no cliente à espera da reconexão. Um `add` que estoura o limite mas chega a ser aplicado no Redis vira job "fantasma" e é descartado pela guarda de tentativa (revisões AMB-14 de TD-12 e de TD-15). _Rationale:_ o cliente ioredis do BullMQ, por padrão, guarda comandos enquanto reconecta e pode esperar sem fim; sem limite e sem `enableOfflineQueue: false` a requisição do complete ou do reprocessamento ficaria pendurada e a compensação nunca rodaria.
 - 2026-12-01 — Fixa a imagem do Redis no Compose (P-1): o serviço `redis` usa a imagem oficial **`redis:7.4-alpine`** (tag fixada, conferida com `docker pull` no smoke), com **`appendonly yes`** e **volume nomeado** para os dados. _Rationale:_ o plan-build não tinha imagem nem persistência fixadas; tag fixa evita drift entre máquinas, e o AOF já assumido na revisão AMB-13 só vale se estiver ligado e com o diretório de dados num volume.
+- 2026-12-01 — Fixa as variáveis de ambiente da conexão Redis do BullMQ (PB-15): **`REDIS_HOST`** (string, padrão **`redis`**, o nome do serviço no Compose) e **`REDIS_PORT`** (porta, padrão **`6379`**), validadas no schema Joi do `env.validation` como as demais chaves de phase-01-configuracao-base, e lidas pelo `queue.config.ts` (`registerAs('queue', ...)`) para montar a `connection` de produtor e worker. Não se usa `REDIS_URL`. _Rationale:_ segue a convenção host/porta separados já usada no projeto (`DB_HOST`/`DB_PORT`, `MAIL_HOST`/`MAIL_PORT`), e o padrão no nome do serviço do Compose respeita a regra de rede Docker do projeto; a proposta `REDIS_URL=redis://redis:6379` registrada em library-refs fica descartada.
 
 ### phase-03-videos/TD-02
 
@@ -230,6 +234,7 @@ _Source files:_
 - 2026-12-01 — Fixa o tipo de `duration_seconds` (P-7): **`decimal(10,3)`** (milissegundos de precisão, até ~9,9 milhões de segundos). _Rationale:_ a revisão AMB-4 dizia só "decimal"; a migration precisa de precisão e escala explícitas, e 3 casas cobrem o que o ffprobe reporta de forma útil.
 - 2026-12-01 — Fixa a omissão de campos no `VideoResponse` (P-8): campos que não se aplicam ao estado são **omitidos** (não enviados como `null`): `processingErrorCode` só aparece em `failed`; os metadados (revisão AMB-4) só aparecem em `ready`. Em `ready`, **`audioCodec` e `bitRate` podem vir `null`** (vídeo sem áudio / bit rate não reportado pelo ffprobe). _Rationale:_ distingue "não se aplica ao estado" (ausente) de "se aplica mas não existe" (`null`), o que deixa o contrato e o tipo do cliente sem ambiguidade.
 - 2026-12-01 — Precisa o significado de `NO_VIDEO_STREAM` (IC-10, opção (a); regra na revisão IC-10 de TD-13): **nenhum stream de vídeo com `disposition.attached_pic = 0`** (inclui o arquivo cujos únicos streams de vídeo são capa/arte embutida) **ou** duração ≤ 0. Continua **permanente** e não reprocessável (reprocess → 409 `VIDEO_NOT_REPROCESSABLE`); o worker não faz retry. O conjunto fechado de `processing_error_code` e a máquina de estados não mudam. _Rationale:_ a definição da revisão AMB-7 ("sem stream de vídeo") contava streams de capa, e a seleção da revisão IC-9 de TD-07 os ignora; alinhar as duas evita que o caso caia como erro não tratado e vire `PROCESSING_ERROR` reprocessável.
+- 2026-12-01 — Fixa a origem de `bit_rate` (PB-17; revisão AMB-4): a coluna guarda o **`format.bit_rate` do ffprobe** (bitrate total do container, em bits/s), convertido para inteiro; fica **`null`** quando o ffprobe não reporta `format.bit_rate` (campo ausente ou não numérico). **Não** usa o `bit_rate` do stream de vídeo. _Rationale:_ a revisão AMB-4 listou a coluna sem dizer de onde vem o valor; o `format.bit_rate` existe em qualquer container que o ffprobe consegue medir, enquanto o `bit_rate` por stream costuma faltar em Matroska/WebM, e um único campo de origem deixa o worker e o `bitRate` do `VideoResponse` (revisão P-8) sem ambiguidade.
 
 ### phase-03-videos/TD-12
 
@@ -259,6 +264,7 @@ _Source files:_
 - 2026-12-01 — Confirma a remoção do `.m4v` da allowlist de extensões (IC-7): a allowlist de extensões do `fileName` no initiate fica **`.mp4`, `.mov`, `.webm`, `.mkv`** (quatro), como na revisão PB-10, e substitui a lista de cinco extensões (`.mp4 .m4v .mov .webm .mkv`) da Recommendation. A allowlist de tipos continua a do Decision — `video/mp4`, `video/quicktime`, `video/webm`, `video/x-matroska` —, **sem `video/x-m4v`**. A família ISO-BMFF continua aceita na assinatura do complete e no ffprobe (`mov,mp4,m4a,3gp,3g2,mj2`); só a extensão `.m4v` declarada deixa de passar no initiate. _Rationale:_ allowlist restringida por política — manter `.m4v` exigiria também aceitar `video/x-m4v` (rótulo que navegadores e SOs dão a esses arquivos), ampliando o contrato Cross-layer sem necessidade; um `.m4v` renomeado para `.mp4` passa nos portões de conteúdo normalmente.
 - 2026-12-01 — Fixa a regra de bytes da assinatura do container (P-4), nos primeiros 4 KB lidos no complete: **Matroska/WebM** = EBML `1A 45 DF A3` no offset 0; **ISO-BMFF (MP4/MOV)** = tipo de caixa `ftyp` no offset 4; **QuickTime legado sem `ftyp`** = tipo de caixa `moov`, `mdat`, `wide`, `free` ou `skip` no offset 4. Qualquer outra coisa → `INVALID_CONTENT`. _Rationale:_ a Decision dizia só "container signature check"; MOVs antigos não têm `ftyp` e seriam rejeitados por engano se a regra checasse só ISO-BMFF moderno. O ffprobe no worker continua sendo a autoridade final.
 - 2026-12-01 — Conta só streams de vídeo que não são capa na aceitação do ffprobe (IC-10), opção (a): o critério "≥1 stream de vídeo" da Recommendation passa a ser **≥1 stream de vídeo com `disposition.attached_pic = 0`**. Streams com `attached_pic = 1` (capa/arte embutida) não contam. Um arquivo cujos únicos streams de vídeo são capa (ex.: `.m4a`/`.mp4` de áudio com arte de álbum, declarado como `video/mp4`) passa na allowlist do initiate, na assinatura `ftyp` (P-4) e no `format_name`, mas é rejeitado no worker com `processing_error_code = NO_VIDEO_STREAM` (**permanente**, sem retry; revisão IC-10 de TD-11). O stream escolhido é o mesmo da revisão IC-9 de TD-07 (o primeiro com `attached_pic = 0`), então aceitação e seleção usam a mesma regra. A fixture `audio-only.m4a` de TD-14, ou uma variante com capa, cobre o caso. _Rationale:_ sem esta regra, o arquivo só com capa passava na aceitação, ficava sem `idxVideo` e caía num erro não tratado do worker. Esse erro seria tratado como transitório, terminaria em `PROCESSING_ERROR` e poderia ser reprocessado para sempre.
+- 2026-12-01 — Fixa a comparação da extensão do `fileName` no initiate (PB-16): a extensão é comparada à allowlist (`.mp4`, `.mov`, `.webm`, `.mkv`) **sem distinção de maiúsculas/minúsculas**, então `VIDEO.MP4` ou `clip.Mov` são aceitos como `.mp4`/`.mov`. O `fileName` continua só validado, não persistido. _Rationale:_ câmeras e SOs (Windows, câmeras digitais) geram extensões em maiúsculas com frequência; rejeitá-las seria um falso negativo sem ganho de segurança, já que assinatura e ffprobe são os portões de conteúdo.
 
 ### phase-03-videos/TD-14
 
