@@ -562,7 +562,7 @@ Entregar no `nestjs-project` o serviço de armazenamento de arquivos (vídeos e 
 - `POST /videos/:slug/reprocess` de um vídeo `failed` com `PROCESSING_ERROR` e `processing_attempt = 1` retorna `202` com `processingStatus: "processing"` e sem `processingErrorCode`; a fila passa a ter o job `{videoId}-2`.
 - `POST /videos/:slug/reprocess` de um vídeo `draft`, `processing`, `ready`, ou `failed` com `INVALID_CONTENT`, `INVALID_SIZE`, `UNSUPPORTED_FORMAT` ou `NO_VIDEO_STREAM` retorna `409` com `error: "VIDEO_NOT_REPROCESSABLE"` e não altera o vídeo.
 - Duas chamadas concorrentes de reprocess do mesmo vídeo: uma retorna `202` e a outra `409` com `error: "VIDEO_NOT_REPROCESSABLE"`.
-- Com o Redis fora do ar, retorna `503` com `error: "QUEUE_UNAVAILABLE"`; o vídeo volta a `failed` com `PROCESSING_ERROR` e um novo reprocess posterior enfileira `{videoId}-{n + 1}`.
+- Com o Redis fora do ar, retorna `503` com `error: "QUEUE_UNAVAILABLE"`; o vídeo volta a `failed` com `PROCESSING_ERROR` e um novo reprocess posterior enfileira `{videoId}-{n + 2}` (a chamada que falhou já consumiu `n + 1`, porque a compensação nunca reverte `processing_attempt` — ver `### Data Model → Video`).
 - `POST /videos/:slug/reprocess` de um vídeo de outro canal retorna `404` com `error: "VIDEO_NOT_FOUND"`.
 
 ---
