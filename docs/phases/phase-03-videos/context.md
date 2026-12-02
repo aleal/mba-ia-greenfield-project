@@ -3,8 +3,8 @@ kind: phase
 name: phase-03-videos
 sources_mtime:
   docs/project-plan.md: "2026-12-01T15:51:02-03:00"
-  docs/decisions/technical-decisions-phase-03-videos.md: "2026-12-01T21:31:24-03:00"
-  docs/decisions/technical-decisions-minio-local-image-chainguard.md: "2026-12-01T21:31:24-03:00"
+  docs/decisions/technical-decisions-phase-03-videos.md: "2026-12-02T14:59:26-03:00"
+  docs/decisions/technical-decisions-minio-local-image-chainguard.md: "2026-12-02T14:59:26-03:00"
   docs/decisions/technical-decisions-openapi-docs-nestjs.md: "2026-12-01T15:52:26-03:00"
   docs/phases/phase-01-configuracao-base/context.md: "2026-12-01T15:52:26-03:00"
   docs/phases/phase-02-auth/context.md: "2026-12-01T15:52:26-03:00"
@@ -34,16 +34,16 @@ sources_mtime:
 
 **Deliverables:** upload de até 10GB funcional, processamento automático do vídeo, streaming funcionando, URLs únicas geradas.
 
-**Affected subprojects:** _None explicitly mentioned in the phase 03 section._ The section names no subproject paths and has no `Subprojetos:` line.
+**Affected subprojects:** _None explicitly named in the phase 03 block._
 
 **Deferred subprojects:** _None._
 
-**Sequencing notes:** "> Depende de: Fase 01, Fase 02". There are no notes on deferred passes. Intro sentence: "Upload de arquivos grandes sem travar o sistema, processamento automático do vídeo e geração de URL única."
+**Sequencing notes:** > Depende de: Fase 01, Fase 02
 
 **Neighbors (for boundary detection only):**
 
-- **Phase 02:** Fase 02 — Cadastro, Login e Gerenciamento de Conta. Fluxo completo de criação de conta, confirmação por e-mail, login, logout e recuperação de senha.
-- **Phase 04:** Fase 04 — Gerenciamento de Vídeos e Canal (Depende de: Fase 02, Fase 03). Edição das informações do vídeo, fluxo de rascunho e publicação, painel de administração do canal e página pública.
+- **Phase 02:** Fase 02 — Cadastro, Login e Gerenciamento de Conta (Depende de: Fase 01)
+- **Phase 04:** Fase 04 — Gerenciamento de Vídeos e Canal (Depende de: Fase 02, Fase 03)
 
 ## Decisions Index
 
@@ -52,33 +52,33 @@ sources_mtime:
 | phase-03-videos/TD-01 | phase | Backend | Processing Queue Technology | decided | A (BullMQ + Redis via @nestjs/bullmq) | @nestjs/bullmq, bullmq |
 |     └─ Last revision: 2026-12-01 — Fixa as variáveis de ambiente da conexão Redis do BullMQ (PB-15): REDIS_HOST… | | | | | | |
 | phase-03-videos/TD-02 | phase | Cross-layer | Upload Protocol for up to 10GB with Resume | decided | A (S3 multipart, presigned part URLs, direct-to-storage) | @aws-sdk/client-s3, @aws-sdk/s3-request-presigner |
-|     └─ Last revision: 2026-12-01 — Mantém o parts[] obrigatório no complete retomado (nota da iteração 20 do pla… | | | | | | |
-| phase-03-videos/TD-03 | phase | Backend | Bucket and Object Key Layout | decided | A (single private bucket; videos/{videoUuid}/… keys) | — |
-|     └─ Last revision: 2026-12-01 — Persiste as chaves de storage na linha do vídeo em vez de derivá-las do UUID n… | | | | | | |
+|     └─ Last revision: 2026-12-02 — Inclui EntityTooSmall no item (3) da AMB-11: complete → 400 INVALID_UPLOAD_PARTS… | | | | | | |
+| phase-03-videos/TD-03 | phase | Backend | Bucket and Object Key Layout | decided | A (single private bucket; keys videos/{videoUuid}/…) | — |
+|     └─ Last revision: 2026-12-01 — Persiste as chaves de storage na linha do vídeo (original/playback/thumbnail_key)… | | | | | | |
 | phase-03-videos/TD-04 | phase | Backend | Storage Endpoint Resolution for Presigned URLs (Docker vs… | decided | A (internal S3_ENDPOINT + S3_PUBLIC_ENDPOINT) | @aws-sdk/client-s3, @aws-sdk/s3-request-presigner |
-|     └─ Last revision: 2026-12-01 — Aplica o erro de indisponibilidade do storage (P-3; regra na revisão P-3 de TD… | | | | | | |
+|     └─ Last revision: 2026-12-01 — Aplica o erro de indisponibilidade do storage (P-3): rede/erro → 503 STORAGE_UNAV… | | | | | | |
 | phase-03-videos/TD-05 | phase | Repo-wide | Local MinIO Image Source | superseded-by minio-local-image-chainguard/TD-01 | — | — |
-|     └─ Last revision: 2026-12-01 — Fixa as imagens do ambiente local (PB-8): o MinIO usa a última release oficia… | | | | | | |
-| phase-03-videos/TD-06 | phase | Backend | Video Worker Runtime Topology | decided | A (same codebase, separate entrypoint + own container w/ ffmpeg) | — |
-|     └─ Last revision: 2026-12-01 — Adia os Dockerfiles de produção (PB-11): as imagens de produção da API (sem ff… | | | | | | |
+|     └─ Last revision: 2026-12-01 — Fixa as imagens do ambiente local (PB-8): MinIO release 2025-09 + aws-cli 2.x tag… | | | | | | |
+| phase-03-videos/TD-06 | phase | Backend | Video Worker Runtime Topology | decided | A (same codebase, separate entrypoint + own container with ffmpeg) | — |
+|     └─ Last revision: 2026-12-01 — Adia os Dockerfiles de produção (PB-11); worker usa imagem do Dockerfile.dev… | | | | | | |
 | phase-03-videos/TD-07 | phase | Backend | FFmpeg Integration and Input Access | decided | A (execFile ffprobe/ffmpeg, presigned-URL input) | — |
-|     └─ Last revision: 2026-12-01 — Ajusta o mapeamento da revisão P-5 (IC-9), opção (b): o worker escolhe no JSON… | | | | | | |
-| phase-03-videos/TD-08 | phase | Cross-layer | Unique Public Video Identifier (URL Slug) | decided | A (random 11-char base64url slug, unique + retry) | — |
-| phase-03-videos/TD-09 | phase | Cross-layer | Playback Format for Streaming | decided | B (single normalized MP4 H.264/AAC +faststart) | — |
-|     └─ Last revision: 2026-12-01 — Ajusta o mapeamento da saída playback.mp4 (IC-9; regra na revisão IC-9 de TD-0… | | | | | | |
-| phase-03-videos/TD-10 | phase | Cross-layer | Delivery Mechanism for Streaming and Download | decided | A (short-lived presigned GET URLs; attachment for download) | @aws-sdk/s3-request-presigner |
-|     └─ Last revision: 2026-12-01 — Aplica o throttling das rotas de vídeo (P-2; regra na revisão P-2 de TD-02): G… | | | | | | |
-| phase-03-videos/TD-11 | phase | Cross-layer | Video Status Model | decided | B (orthogonal processing_status) | — |
-|     └─ Last revision: 2026-12-01 — Fixa a origem de bit_rate (PB-17; revisão AMB-4): a coluna guarda o format.bi… | | | | | | |
-| phase-03-videos/TD-12 | phase | Backend | Processing Failure and Abandoned-Upload Policy | decided | A (3 attempts exp. backoff; reprocess endpoint; lifecycle 2d) | bullmq, @aws-sdk/client-s3 |
-|     └─ Last revision: 2026-12-01 — Fixa o limite de tempo do enfileiramento no reprocessamento (PB-13; regra na r… | | | | | | |
-| phase-03-videos/TD-13 | phase | Cross-layer | Upload Input Acceptance Policy and Content Validation | decided | B (declared allowlist + signature check + ffprobe authority) | — |
-|     └─ Last revision: 2026-12-01 — Fixa a comparação da extensão do fileName no initiate (PB-16): a extensão é co… | | | | | | |
-| phase-03-videos/TD-14 | phase | Backend | Test Strategy for Queue Consumer, Video Worker and FFmpeg… | decided | A (pyramid on real Compose infra + real ffmpeg + fixtures) | — |
-|     └─ Last revision: 2026-12-01 — Fixa a imagem do worker nos testes (PB-11; detalhes na revisão PB-11 de TD-06)… | | | | | | |
-| phase-03-videos/TD-15 | phase | Backend | Worker Output Write Path (Scratch Disk and Upload of …) | decided | A (dedicated scratch volume + lib-storage Upload 64 MiB parts) | @aws-sdk/lib-storage, @aws-sdk/client-s3 |
-|     └─ Last revision: 2026-12-01 — Fixa o caminho de scratch no ambiente local (PB-8): WORKER_SCRATCH_DIR=/var/li… | | | | | | |
-| minio-local-image-chainguard/TD-01 | ad-hoc | Repo-wide | Local MinIO Image Source — Chainguard rebuild pinned by… | decided | A (cgr.dev/chainguard/minio pinned by digest, RELEASE.2026-11-23T00-10-37Z) | — |
+|     └─ Last revision: 2026-12-01 — Ajusta o mapeamento da P-5 (IC-9): -map por índice absoluto do ffprobe… | | | | | | |
+| phase-03-videos/TD-08 | phase | Cross-layer | Unique Public Video Identifier (URL Slug) | decided | A (random 11-char base64url slug, unique constraint, retry) | — |
+| phase-03-videos/TD-09 | phase | Cross-layer | Playback Format for Streaming | decided | B (single normalized MP4 H.264/AAC +faststart; remux/transcode) | — |
+|     └─ Last revision: 2026-12-01 — Ajusta o mapeamento da saída playback.mp4 (IC-9): -map 0:{idxVideo}/{idxAudio}… | | | | | | |
+| phase-03-videos/TD-10 | phase | Cross-layer | Delivery Mechanism for Streaming and Download | decided | A (short-lived presigned GET; download via Content-Disposition) | @aws-sdk/s3-request-presigner |
+|     └─ Last revision: 2026-12-01 — Aplica o throttling das rotas de vídeo (P-2): playback/download sob 120 req/60 s… | | | | | | |
+| phase-03-videos/TD-11 | phase | Cross-layer | Video Status Model | decided | B (orthogonal processing_status; visibility in phase 04) | — |
+|     └─ Last revision: 2026-12-01 — Fixa a origem de bit_rate (PB-17): format.bit_rate do ffprobe, null se ausente… | | | | | | |
+| phase-03-videos/TD-12 | phase | Backend | Processing Failure and Abandoned-Upload Policy | decided | A (3 attempts, exp. backoff 30s; permanent fail-fast; reprocess endpoint; lifecycle abort 2d) | bullmq, @aws-sdk/client-s3 |
+|     └─ Last revision: 2026-12-01 — Fixa o limite de tempo do enfileiramento no reprocessamento (PB-13) → 503 QUEUE_U… | | | | | | |
+| phase-03-videos/TD-13 | phase | Cross-layer | Upload Input Acceptance Policy and Content Validation | decided | B (MIME allowlist + size at initiate; 4 KB signature at complete → 422; ffprobe final authority) | — |
+|     └─ Last revision: 2026-12-01 — Fixa a comparação da extensão do fileName no initiate (PB-16): case-insensitive… | | | | | | |
+| phase-03-videos/TD-14 | phase | Backend | Test Strategy for the Queue Consumer, Video Worker and FFm… | decided | A (pyramid on real Compose infra + real ffmpeg + tiny fixtures) | — |
+|     └─ Last revision: 2026-12-01 — Fixa a imagem do worker nos testes (PB-11): Dockerfile.dev com entrypoint do worker… | | | | | | |
+| phase-03-videos/TD-15 | phase | Backend | Worker Output Write Path (Scratch Disk and Upload of playb… | decided | A (per-container scratch volume WORKER_SCRATCH_DIR + lib-storage Upload 64 MiB parts) | @aws-sdk/lib-storage, @aws-sdk/client-s3 |
+|     └─ Last revision: 2026-12-01 — Fixa o caminho de scratch local (PB-8): WORKER_SCRATCH_DIR=/var/lib/streamtube/scr… | | | | | | |
+| minio-local-image-chainguard/TD-01 | ad-hoc | Repo-wide | Local MinIO Image Source — Chainguard rebuild pinned by dig… | decided | A (cgr.dev/chainguard/minio pinned by digest, RELEASE.2026-11-23T00-10-37Z, storage-init carried over) | — |
 
 _Source files:_
 
@@ -139,6 +139,7 @@ _Source files:_
 - 2026-12-01 — Torna o complete retomável e ajusta a regra IC-6 para o complete (IC-8), opção (a): quando o complete recebe `NoSuchUpload` no `CompleteMultipartUpload`, relê o vídeo e o encontra **ainda em `draft`** com o **objeto original presente** (`HeadObject` na chave de TD-03), a API **não responde mais 409**. Ela **continua o complete de onde parou**: confere o tamanho (revisão IC-3, usando o `HeadObject` do objeto montado), depois a assinatura (TD-13), depois aplica o **update condicional** (`draft → processing`, ou `draft → failed` com `INVALID_SIZE` / `INVALID_CONTENT` na rejeição) e por fim o `add` do job (revisão IC-4 de TD-01). Isso cobre a retomada após erro de storage: um `CompleteMultipartUpload` que montou o objeto e perdeu a resposta, ou um complete que passou dele e falhou depois com erro de storage no `HeadObject` de tamanho, na leitura da assinatura ou no `DeleteObject` da rejeição. Todos esses erros seguem a regra P-3 (**503** `STORAGE_UNAVAILABLE`, estado **não muda**), e o cliente só repete o complete. Na retomada, o `parts[]` do corpo é ignorado, porque o multipart já foi consumido. O update condicional continua arbitrando a corrida: entre dois completes concorrentes só um aplica a transição, e o perdedor recebe **409** `VIDEO_NOT_IN_UPLOAD`. Objeto ausente continua dando **410** `UPLOAD_EXPIRED`, e vídeo fora de `draft` continua dando **409**. A listagem de partes e as URLs de partes mantêm a regra IC-6 sem mudança. A máquina de estados de TD-11 não muda. _Rationale:_ com a regra IC-6 + P-3, um erro de storage depois de o `uploadId` ser consumido deixava o vídeo preso em `draft`: todo complete seguinte respondia 409, e o reprocess recusa `draft`. O vídeo ficava sem saída e com um objeto órfão de até 10 GiB. Retomar o complete fecha esse beco sem nova transição nem lock, mesmo raciocínio da revisão IC-4 de TD-01 para o enqueue.
 - 2026-12-01 — Fixa a ordem da rejeição no complete (nota da iteração 20 do plan-validate): a ordem continua **update condicional `draft → failed`** (com `INVALID_SIZE` / `INVALID_CONTENT`) → **`DeleteObject`** do original → resposta **422**. O update vem primeiro para que um complete concorrente que releia o vídeo (regra IC-6) já o veja `failed` e receba 409 `VIDEO_NOT_IN_UPLOAD`. A regra P-3 (503 `STORAGE_UNAVAILABLE`, estado não muda) vale para falhas de storage **antes** da transição. Se o `DeleteObject` falhar **depois** do update, o vídeo já está `failed`, a resposta continua **422** com o código da rejeição, e a remoção do objeto é **best-effort**, com o erro registrado em log (o objeto fica órfão). Isto substitui, para esse passo, a menção ao "`DeleteObject` da rejeição" na lista de erros cobertos pela revisão IC-8. _Rationale:_ apagar antes do update deixaria uma janela em que o vídeo continua `draft` sem objeto, e um complete concorrente que relesse o vídeo nesse momento responderia 410 em vez de 409. Um objeto órfão de um conteúdo já rejeitado custa menos que quebrar o contrato de corrida.
 - 2026-12-01 — Mantém o `parts[]` obrigatório no complete retomado (nota da iteração 20 do plan-validate): na retomada da revisão IC-8 o `parts[]` do corpo é ignorado, mas continua **obrigatório e validado** pelo DTO da requisição (revisão PB-2), como em qualquer complete. O cliente que repete o complete reenvia a mesma lista. _Rationale:_ o cliente não sabe de antemão se o complete vai seguir o caminho normal ou o retomado; um único DTO, sem ramificação condicional na validação, mantém o contrato simples.
+- 2026-12-02 — Inclui `EntityTooSmall` no item (3) da revisão AMB-11: quando o S3 rejeitar o `CompleteMultipartUpload` com **`EntityTooSmall`** (parte que não é a última com menos de 5 MiB), a API responde **400** com código de domínio **`INVALID_UPLOAD_PARTS`** e o vídeo **permanece em `draft`**, mesmo tratamento de `InvalidPart` / `InvalidPartOrder`. Na lista da revisão P-3, "erros do `CompleteMultipartUpload` fora de `NoSuchUpload`/`InvalidPart*`" passa a excluir também `EntityTooSmall`, que deixa de cair em **503** `STORAGE_UNAVAILABLE`. _Rationale:_ `EntityTooSmall` é erro do cliente (partes inválidas enviadas), não indisponibilidade do storage; responder 503 induziria o cliente a repetir o mesmo complete indefinidamente, quando a correção é reenviar as partes com o tamanho certo.
 
 ### phase-03-videos/TD-03
 
@@ -440,10 +441,10 @@ Rationale (unchanged from TD-05): creating the bucket at boot would need bucket-
 ## Inherited Conventions
 
 - Backend config uses `@nestjs/config` with namespaced `registerAs(name, () => ({...}))` factories — one file per domain in `src/config/`. _(from phase 01)_
-- Env variables are validated by a Joi schema in `src/config/env.validation.ts`, passed to `ConfigModule.forRoot({ validationSchema, validationOptions: {...` _(from phase 01)_
+- Env variables are validated by a Joi schema in `src/config/env.validation.ts`, passed to `ConfigModule.forRoot({ validationSchema, validationOptions:... _(from phase 01)_
 - Config is injected into modules via `ConfigType<typeof xxxConfig>` and `@Inject(xxxConfig.KEY)`; the same factory is importable as a plain function... _(from phase 01)_
 - `data-source.ts` loads `.env` via `import 'dotenv/config'` at the top, then imports `databaseConfig` and calls it as a plain function. _(from phase 01)_
-- Database connection parameters (host, port, etc.) are sourced from a single `databaseConfig` factory — never duplicated between `AppModule` and `data-source.ts`. _(from phase 01)_
+- Database connection parameters (host, port, etc.) are sourced from a single `databaseConfig` factory — never duplicated between `AppModule` and... _(from phase 01)_
 - `TypeOrmModule.forRootAsync` is used (not `forRoot`), with `imports: [ConfigModule]`, `inject: [databaseConfig.KEY]`, `useFactory` returning options... _(from phase 01)_
 
 ## Inherited Deferred Capabilities
