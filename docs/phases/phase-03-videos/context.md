@@ -3,8 +3,8 @@ kind: phase
 name: phase-03-videos
 sources_mtime:
   docs/project-plan.md: "2026-12-01T15:51:02-03:00"
-  docs/decisions/technical-decisions-phase-03-videos.md: "2026-12-01T21:05:26-03:00"
-  docs/decisions/technical-decisions-minio-local-image-chainguard.md: "2026-12-01T21:16:29-03:00"
+  docs/decisions/technical-decisions-phase-03-videos.md: "2026-12-01T21:31:24-03:00"
+  docs/decisions/technical-decisions-minio-local-image-chainguard.md: "2026-12-01T21:31:24-03:00"
   docs/decisions/technical-decisions-openapi-docs-nestjs.md: "2026-12-01T15:52:26-03:00"
   docs/phases/phase-01-configuracao-base/context.md: "2026-12-01T15:52:26-03:00"
   docs/phases/phase-02-auth/context.md: "2026-12-01T15:52:26-03:00"
@@ -57,7 +57,7 @@ sources_mtime:
 |     └─ Last revision: 2026-12-01 — Persiste as chaves de storage na linha do vídeo em vez de derivá-las do UUID n… | | | | | | |
 | phase-03-videos/TD-04 | phase | Backend | Storage Endpoint Resolution for Presigned URLs (Docker vs… | decided | A (internal S3_ENDPOINT + S3_PUBLIC_ENDPOINT) | @aws-sdk/client-s3, @aws-sdk/s3-request-presigner |
 |     └─ Last revision: 2026-12-01 — Aplica o erro de indisponibilidade do storage (P-3; regra na revisão P-3 de TD… | | | | | | |
-| phase-03-videos/TD-05 | phase | Repo-wide | Local MinIO Image Source | decided | A (last official MinIO image, pinned) | — |
+| phase-03-videos/TD-05 | phase | Repo-wide | Local MinIO Image Source | superseded-by minio-local-image-chainguard/TD-01 | — | — |
 |     └─ Last revision: 2026-12-01 — Fixa as imagens do ambiente local (PB-8): o MinIO usa a última release oficia… | | | | | | |
 | phase-03-videos/TD-06 | phase | Backend | Video Worker Runtime Topology | decided | A (same codebase, separate entrypoint + own container w/ ffmpeg) | — |
 |     └─ Last revision: 2026-12-01 — Adia os Dockerfiles de produção (PB-11): as imagens de produção da API (sem ff… | | | | | | |
@@ -78,7 +78,7 @@ sources_mtime:
 |     └─ Last revision: 2026-12-01 — Fixa a imagem do worker nos testes (PB-11; detalhes na revisão PB-11 de TD-06)… | | | | | | |
 | phase-03-videos/TD-15 | phase | Backend | Worker Output Write Path (Scratch Disk and Upload of …) | decided | A (dedicated scratch volume + lib-storage Upload 64 MiB parts) | @aws-sdk/lib-storage, @aws-sdk/client-s3 |
 |     └─ Last revision: 2026-12-01 — Fixa o caminho de scratch no ambiente local (PB-8): WORKER_SCRATCH_DIR=/var/li… | | | | | | |
-| minio-local-image-chainguard/TD-01 | ad-hoc | Repo-wide | Local MinIO Image Source — Chainguard rebuild pinned by… | pending | — | — |
+| minio-local-image-chainguard/TD-01 | ad-hoc | Repo-wide | Local MinIO Image Source — Chainguard rebuild pinned by… | decided | A (cgr.dev/chainguard/minio pinned by digest, RELEASE.2026-11-23T00-10-37Z) | — |
 
 _Source files:_
 
@@ -158,15 +158,6 @@ _Source files:_
 - 2026-12-01 — Fixa o bucket do ambiente local (PB-8): **`S3_BUCKET=streamtube-videos`** no dev (`.env`/`.env.example` e o serviço `storage-init` da revisão de TD-05). Produção define o próprio valor. _Rationale:_ o plan-build não tinha valor fixado para a chave no ambiente local.
 - 2026-12-01 — Fixa a validade da URL pré-assinada **interna** usada pelo ffprobe/ffmpeg (PB-12; detalhes na revisão PB-12 de TD-07): **21600 s (6 h)** por padrão, configurável por **`WORKER_INPUT_URL_TTL_SECONDS`** (Joi: inteiro positivo, máximo `604800`), aplicada só ao presigner interno da revisão AMB-8. _Rationale:_ a URL interna nunca sai do Compose, então uma validade longa não aumenta a janela de vazamento como nas URLs de cliente.
 - 2026-12-01 — Aplica o erro de indisponibilidade do storage (P-3; regra na revisão P-3 de TD-02) aos dois clientes/presigners desta TD: erro de rede ou inesperado do endpoint interno (`S3_ENDPOINT`) nas chamadas da API → **503** `STORAGE_UNAVAILABLE`, estado do vídeo inalterado, detalhe só no log. _Rationale:_ a separação interno/público não muda a semântica de falha; o código de domínio é único para qualquer indisponibilidade do storage.
-
-### phase-03-videos/TD-05
-
-**Recommendation:** MinIO here is a **dev-only stand-in for S3** (production uses S3 itself), never internet-exposed, so a frozen but official image is the lowest-risk, zero-maintenance choice. Note in `compose.yaml` why it is pinned. Switch to B if MinIO is ever used in a shared or HML environment that needs patches.
-**Libraries:** —
-
-**Revisions:**
-- 2026-12-01 — Define quem cria o bucket `S3_BUCKET` no ambiente local: um serviço one-shot **`storage-init`** no `compose.yaml`, com a imagem oficial `amazon/aws-cli`, roda `aws s3api create-bucket` contra o MinIO (`--endpoint-url` = nome do serviço no Compose) depois que o MinIO fica `service_healthy`. Ele é idempotente: o erro `BucketAlreadyOwnedByYou` conta como sucesso. `nestjs-api` e o worker dependem dele com `condition: service_completed_successfully`. A aplicação **nunca** cria buckets: em produção o bucket é provisionado pela infraestrutura, assim como a regra de lifecycle (revisão de TD-12). Os testes continuam criando o próprio bucket de teste, como TD-14 já define. _Rationale:_ o plan-build deixou em aberto quem cria o bucket. Criar no boot exigiria permissão de administração na credencial da API e um caminho de código que nunca roda em produção, e o init no Compose mantém o setup local fora da aplicação.
-- 2026-12-01 — Fixa as imagens do ambiente local (PB-8): o MinIO usa a **última release oficial de 2025-09**, fixada pela **tag de release específica** (`RELEASE.2025-09-…`), e o `storage-init` usa uma **tag 2.x específica** de `amazon/aws-cli`; nunca `latest`. As duas tags são conferidas com `docker pull` no smoke do Compose durante a implementação. _Rationale:_ o plan-build não tinha as tags exatas; `latest` quebraria a reprodutibilidade, e o MinIO não publica mais releases oficiais depois de 2025-09.
 
 ### phase-03-videos/TD-06
 
@@ -285,6 +276,23 @@ _Source files:_
 - 2026-12-01 — Fixa o comportamento do worker para job "fantasma" ou de tentativa antiga (AMB-14), opção (b), em conjunto com a revisão AMB-14 de TD-12 (`processing_attempt`, job com `n` e `jobId` `{videoId}-{n}`, que substitui o `jobId = videoId` citado na Option A): (1) **guarda no início** — antes de limpar o diretório de scratch ou tocar no storage, o worker relê o vídeo; se ele **não estiver em `processing`** ou se **`processing_attempt` ≠ `n` do job**, o worker registra em log e **encerra o job com sucesso sem escrever nada** (sem transição, sem upload, sem retry). (2) **transições finais condicionais** — `processing → ready` e `processing → failed` só se aplicam com `processing_status = 'processing' AND processing_attempt = n`; se o update afetar 0 linhas, o resultado é descartado e apenas registrado em log (o job termina sem erro, sem retry do BullMQ). _Rationale:_ sem essa regra, um job fantasma deixado por um timeout de enqueue (revisões AMB-13/IC-4 de TD-01) gastaria um transcode de até 10 GiB num vídeo que já não está em `processing` e depois lançaria erro (retries inúteis do BullMQ) ou tentaria uma transição proibida por TD-11. Amarrar o job à tentativa também impede que o fantasma e o job do reprocessamento seguinte concluam o mesmo vídeo.
 - 2026-12-01 — Fixa a identidade do diretório de scratch por job (AMB-15), substituindo o `{videoId}/` do Decision: o diretório temporário de cada job é nomeado pelo **ID do job** — `{videoId}-{n}/` sob `WORKER_SCRATCH_DIR` (mesmo `jobId` da revisão AMB-14 de TD-12) —, criado no início do job (depois da guarda de início da revisão AMB-14 desta TD) e removido em `finally`; o boot continua limpando o volume de scratch inteiro. Assim um job fantasma `n` e o job de reprocessamento `n + 1` do mesmo vídeo nunca compartilham arquivos. Para jobs "stalled": o ffmpeg/ffprobe roda via `execFile` assíncrono (TD-07), então o event loop do worker não fica bloqueado e o BullMQ renova o lock do job automaticamente (`lockRenewTime` = metade do `lockDuration`) durante transcodes longos. O worker usa o `lockDuration` padrão (30 s) com `maxStalledCount: 1` (padrão do BullMQ, explicitado na configuração), de modo que só um worker que morreu de fato faz o job ser reentregue; a checagem de tentativa da AMB-14 e o diretório por job evitam escrita cruzada. O worker registra em log o evento `stalled`. _Rationale:_ com `{videoId}/`, o job `n + 1` apagaria e sobrescreveria os arquivos em andamento do job `n` (dois ffmpeg escrevendo o mesmo `playback.mp4`), e o job sobrevivente poderia subir uma saída corrompida e marcar `ready`. A documentação do BullMQ (Context7 `/taskforcesh/bullmq`, "Important Notes" e `WorkerOptions`) liga o reprocessamento duplo a perda de lock por event loop bloqueado ou processo morto; com o processamento em processo filho assíncrono, só o segundo caso se aplica.
 - 2026-12-01 — Fixa o caminho de scratch no ambiente local (PB-8): **`WORKER_SCRATCH_DIR=/var/lib/streamtube/scratch`**, montado num **volume próprio do container do worker** no `compose.yaml` (não compartilhado com a API). _Rationale:_ o plan-build não tinha valor fixado para a chave; o volume dedicado é o que esta TD já exige.
+
+### minio-local-image-chainguard/TD-01
+
+**Recommendation:** The only thing that killed TD-05's choice was availability. Option A restores a zero-build, reproducible, dev-only image and also fixes TD-05's accepted weakness (frozen, no CVE fixes). The one new risk is that the digest could disappear from Chainguard's free tier. That risk is bounded: a re-pin is a one-line change plus the smoke, and Option B remains the documented fallback if Chainguard ever stops serving the image. Paying B's build cost up front to insure a dev convenience against that risk is not worth it now.
+
+Carried over from phase-03-videos/TD-05 (its 2026-12-01 `storage-init` revision; restated here so it stays in the active set when TD-05 is superseded). The local bucket `S3_BUCKET` is created by a one-shot **`storage-init`** service in `compose.yaml`:
+- **Image:** official `amazon/aws-cli`, pinned to a specific **2.x tag** (never `latest`). `amazon/aws-cli:2.43.1` was pulled successfully in the SI-03.3 smoke.
+- **Command:** `aws s3api create-bucket` against MinIO, with `--endpoint-url` set to the Compose service name (`http://minio:9000`).
+- **Ordering:** it runs after `minio` is `service_healthy`.
+- **Idempotency:** `BucketAlreadyOwnedByYou` counts as success.
+- **Dependents:** `nestjs-api` and the worker depend on it with `condition: service_completed_successfully`.
+- **No app-side creation:** the application **never** creates buckets. In production the infrastructure provisions the bucket and its lifecycle rule (phase-03-videos/TD-12). Tests create their own test bucket (phase-03-videos/TD-14).
+
+Rationale (unchanged from TD-05): creating the bucket at boot would need bucket-admin permission on the API credential, plus a code path that never runs in production.
+
+**Not carried over:** TD-05's PB-8 revision, which pinned MinIO to the `RELEASE.2025-09-…` tag, dies with Option A of TD-05. Its aws-cli half (a specific 2.x tag) is restated above. TD-12's PB-8 revision, which checks the stale-upload env "on the 2025-09 tag", should be read as checking it on the digest above.
+**Libraries:** —
 
 ## Inherited Decisions Detail
 

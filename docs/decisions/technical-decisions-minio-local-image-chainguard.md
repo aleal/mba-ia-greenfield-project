@@ -1,7 +1,7 @@
 ---
 scope_type: ad-hoc
 related_phases: [3]
-status: pending
+status: decided
 date: 2026-12-01
 scope_description: "Replacement source for the local MinIO image after the last official MinIO image became unpullable (supersedes phase-03-videos/TD-05), carrying over the storage-init bucket bootstrap."
 ---
@@ -60,7 +60,7 @@ Rationale (unchanged from TD-05): creating the bucket at boot would need bucket-
 
 **Notes:** supersedes phase-03-videos/TD-05. This changes the Option itself (TD-05's Option A, "pin the last official image", to the former Option B, Chainguard), so it is a Supersede, not a Revision.
 
-**Decision:** _[pending]_
+**Decision:** A (Chainguard community rebuild `cgr.dev/chainguard/minio` pinned by digest `sha256:3d31f083d667321d205e35b7aa3cb924677b65428b52843d158a38c2a204070a`, MinIO `RELEASE.2026-11-23T00-10-37Z`, with the `storage-init` bucket bootstrap carried over from phase-03-videos/TD-05)
 
 ---
 
@@ -68,4 +68,4 @@ Rationale (unchanged from TD-05): creating the bucket at boot would need bucket-
 
 | ID | Scope | Decision | Recommendation | Choice |
 |----|-------|----------|---------------|--------|
-| TD-01 | Repo-wide | Local MinIO image source (supersedes phase-03-videos/TD-05) | A — Chainguard rebuild pinned by digest, with storage-init carried over | _[pending]_ |
+| TD-01 | Repo-wide | Local MinIO image source (supersedes phase-03-videos/TD-05) | A — Chainguard rebuild pinned by digest, with storage-init carried over | A |

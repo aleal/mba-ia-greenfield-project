@@ -2,15 +2,16 @@
 kind: phase
 name: phase-03-videos
 status: dirty
-issue_count: 1
+issue_count: 0
 sources_mtime:
   docs/phases/phase-03-videos/context.md: "2026-12-01T21:29:27-03:00"
   docs/decisions/technical-decisions-phase-03-videos.md: "2026-12-01T21:05:26-03:00"
   docs/decisions/technical-decisions-minio-local-image-chainguard.md: "2026-12-01T21:16:29-03:00"
 issues:
   - id: OQ-16
-    status: open
+    status: resolved
     summary: "minio-local-image-chainguard/TD-01 pending — overlaps decided TD-05 (MinIO image)"
+    resolved_by: minio-local-image-chainguard/TD-01
   - id: IC-10
     status: resolved
     summary: "Cover-art-only file passes TD-13 \"≥1 video stream\" but IC-9 finds no non-cover stream"
@@ -212,7 +213,7 @@ _None._
 
 ### Unresolved Open Questions
 
-- **OQ-16** — `minio-local-image-chainguard/TD-01` pending — Local MinIO Image Source (Chainguard rebuild pinned by digest). It targets the same topic as `phase-03-videos/TD-05`, which is still `decided` A ("last official MinIO image, pinned"; PB-8 revision fixes a `RELEASE.2025-09-…` tag). Both now sit in the Decisions Index and in the "Serviço de armazenamento de arquivos" coverage row. While it stays pending, `/plan-build` has no single answer for the `minio` service image. Resolution: fill the **Decision:** field of TD-01 in `docs/decisions/technical-decisions-minio-local-image-chainguard.md`, then re-run `/plan-context phase-03-videos` and `/plan-validate phase-03-videos`. If the decision supersedes TD-05, also mark TD-05 as superseded and reconcile the revisions that cite its tag: TD-05 PB-8 (MinIO tag checked with `docker pull` in the smoke) and TD-12 PB-8 (`MINIO_API_STALE_UPLOADS_EXPIRY` checked on "the image pinned in TD-05, 2025-09 release"). Both must point at the Chainguard digest instead. The TD-05 `storage-init` revision (`amazon/aws-cli` 2.x tag) is independent of the MinIO image and is not affected.
+_None._
 
 ### UI Coverage Gaps
 
@@ -276,3 +277,4 @@ _Non-blocking notes for `/plan-build` (iteration 17, not issues):_ the PB-1…PB
 - **IC-9** _(resolved_by phase-03-videos/TD-07, phase-03-videos/TD-09)_ — `-map 0:v:0` could select the cover art (`attached_pic`) while the metadata came from the real track. Option (b): the worker takes the absolute `index` of the chosen video stream (first with `attached_pic = 0`) and of the first audio stream from ffprobe, and ffmpeg maps `-map 0:{idxVideo}` plus, only if audio exists, `-map 0:{idxAudio}`. This applies to remux/transcode and to the thumbnail (video only). Recorded as Append revisions of TD-07 (P-5 rule) and TD-09 (`playback.mp4` output).
 - **IC-10** _(resolved_by phase-03-videos/TD-13, phase-03-videos/TD-11)_ — A file whose only video streams are cover art (`attached_pic`) passed the TD-13 "≥1 video stream" check, but the IC-9 selection found no non-cover stream. Option (a), as Append revisions of TD-13 and TD-11: only streams with `disposition.attached_pic = 0` count as video streams. A file with none of them → `NO_VIDEO_STREAM` (permanent, no retry, not reprocessable). Acceptance and selection now use the same rule. The TD-14 `audio-only.m4a` fixture or a cover-art variant covers it.
 - **Iteration 20 notes** _(resolved_by phase-03-videos/TD-02, clarification)_ — Both non-blocking notes are closed as TD-02 revisions. (1) Rejection order in the complete stays: conditional update `draft → failed` → `DeleteObject` → 422. This **overrides** the iteration-20 suggestion to delete before the update, so that a concurrent complete re-reading the video sees `failed` and gets 409 (IC-6). P-3 (503, state unchanged) covers storage failures before the transition. A `DeleteObject` failure after the update keeps the 422, and the object removal is best-effort and logged. (2) On the IC-8 resume path, `parts[]` stays required and validated even though it is ignored; the client resends the same list.
+- **OQ-16** _(resolved_by minio-local-image-chainguard/TD-01)_ — `minio-local-image-chainguard/TD-01` decided **A**: Chainguard community rebuild `cgr.dev/chainguard/minio` pinned by digest `sha256:3d31f083…204070a` (MinIO `RELEASE.2026-11-23T00-10-37Z`), with the `storage-init` bucket bootstrap (`amazon/aws-cli` 2.x tag) carried over from TD-05. `phase-03-videos/TD-05` marked `<!-- status: superseded-by: minio-local-image-chainguard/TD-01 -->`; `related_phases: [3]` kept. The TD-05 PB-8 MinIO tag pin dies with TD-05, and the TD-12 PB-8 check of `MINIO_API_STALE_UPLOADS_EXPIRY` now runs on the Chainguard digest, as stated in TD-01's "Not carried over" paragraph (no separate TD-12 revision). context.md Decisions Index rows and `## Decisions Detail` regenerated.

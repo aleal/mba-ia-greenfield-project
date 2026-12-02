@@ -191,6 +191,7 @@ _Subprojects in scope:_
 ---
 
 ## TD-05: Local MinIO Image Source
+<!-- status: superseded-by: minio-local-image-chainguard/TD-01 -->
 
 **Scope:** Repo-wide
 
