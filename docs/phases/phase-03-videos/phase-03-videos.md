@@ -3,9 +3,10 @@ kind: phase
 name: phase-03-videos
 test_specs_aware: true
 sources_mtime:
-  docs/phases/phase-03-videos/context.md: "2026-12-01T20:48:52-03:00"
-  docs/phases/phase-03-videos/library-refs.md: "2026-12-01T20:48:52-03:00"
-  docs/decisions/technical-decisions-phase-03-videos.md: "2026-12-01T20:48:22-03:00"
+  docs/phases/phase-03-videos/context.md: "2026-12-01T21:36:15-03:00"
+  docs/phases/phase-03-videos/library-refs.md: "2026-12-01T21:36:15-03:00"
+  docs/decisions/technical-decisions-phase-03-videos.md: "2026-12-01T21:31:24-03:00"
+  docs/decisions/technical-decisions-minio-local-image-chainguard.md: "2026-12-01T21:31:24-03:00"
   docs/decisions/technical-decisions-openapi-docs-nestjs.md: "2026-12-01T15:52:26-03:00"
 ---
 
@@ -79,10 +80,10 @@ Entregar no `nestjs-project` o serviço de armazenamento de arquivos (vídeos e 
 
 **Technical actions:**
 
-1. Adicionar ao `nestjs-project/compose.yaml` o serviço `minio` com a **última release oficial de 2025-09**, fixada por tag de release específica (`RELEASE.2025-09-…`, conferida com `docker pull` no smoke do Compose, nunca `latest`), comentário explicando o pin (stand-in de S3 só para dev, nunca exposto à internet), volume nomeado, porta `9000` publicada (alvo de `S3_PUBLIC_ENDPOINT`), credenciais iguais a `S3_ACCESS_KEY_ID` / `S3_SECRET_ACCESS_KEY` e `MINIO_API_STALE_UPLOADS_EXPIRY=48h` com o intervalo de limpeza no padrão (per `phase-03-videos/TD-05` e revisão PB-8; `phase-03-videos/TD-12`, revisões da expiração local e PB-8).
-2. Adicionar o serviço one-shot `storage-init` com uma **tag 2.x específica** de `amazon/aws-cli` (conferida no smoke), rodando `aws s3api create-bucket --bucket "$S3_BUCKET" --endpoint-url http://minio:9000` e tratando `BucketAlreadyOwnedByYou` como sucesso; depende de `minio` com `condition: service_healthy` (per `phase-03-videos/TD-05`, revisões do `storage-init` e PB-8).
-3. Fazer `nestjs-api` depender de `storage-init` com `condition: service_completed_successfully` (o worker recebe a mesma dependência em SI-03.22) (per `phase-03-videos/TD-05`, revisão do `storage-init`).
-4. Atualizar `nestjs-project/CLAUDE.md`: novos serviços (`redis`, `minio`, `storage-init`) com as checagens de prontidão, e a regra de que, em produção, o bucket e a regra de lifecycle `AbortIncompleteMultipartUpload` de 2 dias são **responsabilidade da infraestrutura** — a aplicação não chama `CreateBucket` nem `PutBucketLifecycleConfiguration` (per `phase-03-videos/TD-12`, revisão de responsabilidade; `phase-03-videos/TD-05`, revisão do `storage-init`).
+1. Adicionar ao `nestjs-project/compose.yaml` o serviço `minio` com a imagem **`cgr.dev/chainguard/minio@sha256:3d31f083d667321d205e35b7aa3cb924677b65428b52843d158a38c2a204070a`** (rebuild comunitário da Chainguard, MinIO `RELEASE.2026-11-23T00-10-37Z`, multi-arch `linux/amd64` + `linux/arm64`), **fixada por digest** — o free tier da Chainguard só publica `latest`, então não há tag de release; nunca `latest`. Comentário no `compose.yaml` registrando a release contida no digest, a data da conferência (2026-12-01) e o porquê do pin (não existe mais imagem oficial do MinIO baixável; stand-in de S3 só para dev, nunca exposto à internet; para atualizar, resolver o novo digest de `latest` e repetir o smoke do Compose). A imagem tem entrypoint `/usr/bin/minio` **sem `Cmd` padrão**, então o serviço passa `command: server /data` explicitamente; roda como usuário nonroot `65532`, com o volume nomeado montado em `/data` (gravável pelo nonroot). Healthcheck `mc ready local` (a imagem tem `sh` e `mc`). Porta `9000` publicada (alvo de `S3_PUBLIC_ENDPOINT`), credenciais iguais a `S3_ACCESS_KEY_ID` / `S3_SECRET_ACCESS_KEY` e `MINIO_API_STALE_UPLOADS_EXPIRY=48h` com o intervalo de limpeza no padrão — a conferência da revisão PB-8 de TD-12 passa a ser feita nesse digest (per `minio-local-image-chainguard/TD-01`; `phase-03-videos/TD-12`, revisões da expiração local e PB-8).
+2. Adicionar o serviço one-shot `storage-init` com uma **tag 2.x específica** de `amazon/aws-cli` (`amazon/aws-cli:2.43.1`, puxada com sucesso no smoke; nunca `latest`), rodando `aws s3api create-bucket --bucket "$S3_BUCKET" --endpoint-url http://minio:9000` e tratando `BucketAlreadyOwnedByYou` como sucesso; depende de `minio` com `condition: service_healthy` (per `minio-local-image-chainguard/TD-01`, `storage-init` herdado da revisão de phase-03-videos/TD-05).
+3. Fazer `nestjs-api` depender de `storage-init` com `condition: service_completed_successfully` (o worker recebe a mesma dependência em SI-03.22) (per `minio-local-image-chainguard/TD-01`, `storage-init`).
+4. Atualizar `nestjs-project/CLAUDE.md`: novos serviços (`redis`, `minio`, `storage-init`) com as checagens de prontidão, a origem da imagem do `minio` (Chainguard fixada por digest, e como re-fixar), e a regra de que, em produção, o bucket e a regra de lifecycle `AbortIncompleteMultipartUpload` de 2 dias são **responsabilidade da infraestrutura** — a aplicação não chama `CreateBucket` nem `PutBucketLifecycleConfiguration` (per `phase-03-videos/TD-12`, revisão de responsabilidade; `minio-local-image-chainguard/TD-01`).
 
 **Tests:** _(empty — Infra)_
 
@@ -94,7 +95,8 @@ Entregar no `nestjs-project` o serviço de armazenamento de arquivos (vídeos e 
 - O bucket `streamtube-videos` existe no MinIO depois do `storage-init`.
 - Rodar `docker compose up storage-init` uma segunda vez também termina com código 0 (bucket já existente conta como sucesso).
 - `docker compose exec minio env` mostra `MINIO_API_STALE_UPLOADS_EXPIRY=48h`.
-- A imagem do `minio` e a do `storage-init` no `compose.yaml` são tags fixas, nenhuma `latest`.
+- No `compose.yaml`, a imagem do `minio` é `cgr.dev/chainguard/minio@sha256:3d31f083d667321d205e35b7aa3cb924677b65428b52843d158a38c2a204070a` (fixada por digest) e a do `storage-init` é uma tag 2.x específica de `amazon/aws-cli`; nenhuma usa `latest`.
+- `docker compose exec minio minio --version` reporta `RELEASE.2026-11-23T00-10-37Z`.
 
 ---
 
@@ -659,7 +661,7 @@ Entregar no `nestjs-project` o serviço de armazenamento de arquivos (vídeos e 
 1. Criar `src/worker/main.ts` — entrypoint próprio via `NestFactory.createApplicationContext(WorkerModule)` (sem servidor HTTP), com shutdown hooks; e o script `start:worker` no `package.json` (per `phase-03-videos/TD-06`).
 2. Criar `src/worker/worker.module.ts` — mesmo `ConfigModule` (namespaces + `envValidationSchema`) e `TypeOrmModule.forRootAsync` de `databaseConfig` do `AppModule`, mais `VideoStateModule`, `StorageModule` e `QueueModule`; o `@Processor` (SI-03.25) é registrado **só** aqui (per `phase-03-videos/TD-06`; library-refs `@nestjs/bullmq`; Inherited Conventions da fase 01).
 3. Criar `src/worker/scratch-dir.service.ts` — no boot apaga o conteúdo inteiro de `WORKER_SCRATCH_DIR`; `create(videoId, attempt)` cria `{WORKER_SCRATCH_DIR}/{videoId}-{attempt}/`; `remove(path)` apaga o diretório do job (chamado em `finally`) (per `phase-03-videos/TD-15` e revisão AMB-15).
-4. Adicionar ao `nestjs-project/compose.yaml` o serviço do worker com a imagem do `Dockerfile.dev` (que tem ffmpeg) e o comando `start:worker`, **volume nomeado próprio** montado em `/var/lib/streamtube/scratch` (não compartilhado com a API) e `depends_on` `db` (`service_healthy`), `redis` (`service_healthy`) e `storage-init` (`service_completed_successfully`) (per `phase-03-videos/TD-06`, revisão PB-11; `phase-03-videos/TD-15`, revisão PB-8; `phase-03-videos/TD-05`, revisão do `storage-init`).
+4. Adicionar ao `nestjs-project/compose.yaml` o serviço do worker com a imagem do `Dockerfile.dev` (que tem ffmpeg) e o comando `start:worker`, **volume nomeado próprio** montado em `/var/lib/streamtube/scratch` (não compartilhado com a API) e `depends_on` `db` (`service_healthy`), `redis` (`service_healthy`) e `storage-init` (`service_completed_successfully`) (per `phase-03-videos/TD-06`, revisão PB-11; `phase-03-videos/TD-15`, revisão PB-8; `minio-local-image-chainguard/TD-01`, `storage-init`).
 5. Documentar o serviço do worker em `nestjs-project/CLAUDE.md` (comando de start, logs, volume de scratch) e o adiamento dos Dockerfiles de produção como tarefa separada de backlog (per `phase-03-videos/TD-06`, revisão PB-11).
 
 **Tests:**
@@ -857,7 +859,7 @@ Bucket privado único (`S3_BUCKET`; local: `streamtube-videos`), prefixo por ví
 | `videos/{videoUuid}/playback.mp4` | worker, `@aws-sdk/lib-storage` `Upload` com partes de 64 MiB (per `phase-03-videos/TD-15`) | `video/mp4` | sobrescrito em cada tentativa (chave determinística) |
 | `videos/{videoUuid}/thumbnail.jpg` | worker, `@aws-sdk/lib-storage` `Upload` (per `phase-03-videos/TD-15`) | `image/jpeg` | sobrescrito em cada tentativa (chave determinística) |
 
-O bucket fica **sem configuração de CORS** nesta fase (per `phase-03-videos/TD-02`, revisão AMB-1). A aplicação nunca cria buckets nem aplica regras de lifecycle (per `phase-03-videos/TD-05`, revisão; `phase-03-videos/TD-12`, revisão de responsabilidade).
+O bucket fica **sem configuração de CORS** nesta fase (per `phase-03-videos/TD-02`, revisão AMB-1). A aplicação nunca cria buckets nem aplica regras de lifecycle (per `minio-local-image-chainguard/TD-01`, `storage-init` herdado de phase-03-videos/TD-05; `phase-03-videos/TD-12`, revisão de responsabilidade).
 
 ### API Contracts
 
