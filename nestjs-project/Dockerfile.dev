@@ -1,6 +1,10 @@
 FROM node:25.6.0-slim
 
-RUN apt update && apt install -y procps curl
+RUN apt update && apt install -y procps curl ffmpeg
+
+# Worker scratch root (WORKER_SCRATCH_DIR). Created owned by `node` so the
+# named volume mounted here by the worker service inherits that ownership.
+RUN mkdir -p /var/lib/streamtube/scratch && chown node:node /var/lib/streamtube/scratch
 
 WORKDIR /home/node/app
 

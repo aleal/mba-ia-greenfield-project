@@ -128,4 +128,79 @@ describe('exportSpec (integration)', () => {
       }
     }
   });
+
+  describe('/videos routes', () => {
+    type Operation = Record<string, unknown> & {
+      responses: Record<string, { content?: Record<string, unknown> }>;
+    };
+    const API_ERROR_REF = '#/components/schemas/ApiErrorEnvelope';
+
+    function videoOperations(): [string, Operation][] {
+      const paths = document.paths as Record<string, Record<string, Operation>>;
+      return Object.entries(paths)
+        .filter(([path]) => path === '/videos' || path.startsWith('/videos/'))
+        .flatMap(([path, methods]) =>
+          Object.entries(methods).map(
+            ([method, op]) =>
+              [`${method.toUpperCase()} ${path}`, op] as [string, Operation],
+          ),
+        );
+    }
+
+    it('exposes the eight video operations', () => {
+      expect(
+        videoOperations()
+          .map(([name]) => name)
+          .sort(),
+      ).toEqual([
+        'GET /videos/{slug}',
+        'GET /videos/{slug}/download',
+        'GET /videos/{slug}/playback',
+        'GET /videos/{slug}/upload/parts',
+        'POST /videos',
+        'POST /videos/{slug}/reprocess',
+        'POST /videos/{slug}/upload/complete',
+        'POST /videos/{slug}/upload/part-urls',
+      ]);
+    });
+
+    it('gives every video operation a non-empty summary', () => {
+      for (const [name, op] of videoOperations()) {
+        expect({ name, summary: op.summary }).toEqual({
+          name,
+          summary: expect.stringMatching(/\S/) as string,
+        });
+      }
+    });
+
+    it('requires the access-token Bearer scheme on every video operation', () => {
+      for (const [name, op] of videoOperations()) {
+        const security = (op.security ?? []) as Record<string, unknown>[];
+        expect({
+          name,
+          bearer: security.some((r) => 'access-token' in r),
+        }).toEqual({ name, bearer: true });
+      }
+    });
+
+    it('references ApiErrorEnvelope in every error response of the video operations', () => {
+      for (const [name, op] of videoOperations()) {
+        const errors = Object.entries(op.responses).filter(
+          ([status]) => Number(status) >= 400,
+        );
+        expect(errors.length).toBeGreaterThan(0);
+        for (const [status, response] of errors) {
+          expect({
+            name,
+            status,
+            body: JSON.stringify(response.content),
+          }).toEqual({
+            name,
+            status,
+            body: expect.stringContaining(API_ERROR_REF) as string,
+          });
+        }
+      }
+    });
+  });
 });
