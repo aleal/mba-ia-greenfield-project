@@ -830,7 +830,7 @@ Tabela `videos`. Entidade compartilhada byte a byte entre a API e o worker (mesm
 | video_codec | varchar | nullable — preenchido em `ready` (per `phase-03-videos/TD-11`, revisão AMB-4) |
 | audio_codec | varchar | nullable — `null` em `ready` quando o vídeo não tem áudio (per `phase-03-videos/TD-11`, revisões AMB-4 e P-8) |
 | container_format | varchar | nullable — `format_name` do ffprobe **literal**, sem normalizar (ex.: `mov,mp4,m4a,3gp,3g2,mj2`, `matroska,webm`) (per `phase-03-videos/TD-11`, revisão P-6) |
-| bit_rate | bigint | nullable — `null` em `ready` quando o ffprobe não reporta (per `phase-03-videos/TD-11`, revisões AMB-4 e P-8). _Origem no JSON do ffprobe (`format.bit_rate` × stream de vídeo): pendência PB-17._ |
+| bit_rate | bigint | nullable — `null` em `ready` quando o ffprobe não reporta (per `phase-03-videos/TD-11`, revisões AMB-4 e P-8). Origem: `format.bit_rate` do ffprobe, convertido para inteiro (per `phase-03-videos/TD-11`, revisão PB-17). |
 | created_at | timestamp | not null, default now() |
 | updated_at | timestamp | not null, default now() |
 
@@ -903,7 +903,7 @@ Pré-cadastra o vídeo como `draft` e abre a sessão de upload multipart no stor
 
 **Request body:**
 - title: string, required — 1–100 caracteres
-- fileName: string, required — extensão na allowlist `.mp4`, `.mov`, `.webm`, `.mkv`; **só validado, não persistido**; não precisa corresponder ao `contentType` (per `phase-03-videos/TD-13`, revisões PB-10 e IC-7). _Sensibilidade a maiúsculas da extensão (ex.: `VIDEO.MP4`): pendência PB-16._
+- fileName: string, required — extensão na allowlist `.mp4`, `.mov`, `.webm`, `.mkv`; **só validado, não persistido**; não precisa corresponder ao `contentType` (per `phase-03-videos/TD-13`, revisões PB-10 e IC-7). Comparação sem distinção de maiúsculas/minúsculas (per `phase-03-videos/TD-13`, revisão PB-16).
 - contentType: string, required — um de `video/mp4`, `video/quicktime`, `video/webm`, `video/x-matroska`; **só validado, não persistido**; enviado como `ContentType` do `CreateMultipartUpload` (per `phase-03-videos/TD-13`; `phase-03-videos/TD-02`, revisão PB-4)
 - sizeBytes: integer, required — `1` a `10737418240` (10 GiB); `10737418241` → `400` (per `phase-03-videos/TD-02`, revisão AMB-5; `phase-03-videos/TD-13`)
 
@@ -1069,7 +1069,7 @@ URL pré-assinada de download do `playback.mp4` normalizado (o original não é 
 #### Validation Rules — Upload session
 
 - `title`: required, string, 1–100 caracteres (per `phase-03-videos/TD-02`, revisão AMB-3)
-- `fileName`: required, string, extensão em `.mp4`, `.mov`, `.webm`, `.mkv`, sem cruzar com `contentType` (per `phase-03-videos/TD-13`, revisões PB-10 e IC-7) — _sensibilidade a maiúsculas: pendência PB-16_
+- `fileName`: required, string, extensão em `.mp4`, `.mov`, `.webm`, `.mkv`, sem cruzar com `contentType` (per `phase-03-videos/TD-13`, revisões PB-10 e IC-7) — comparação sem distinção de maiúsculas/minúsculas (per `phase-03-videos/TD-13`, revisão PB-16)
 - `contentType`: required, um de `video/mp4`, `video/quicktime`, `video/webm`, `video/x-matroska` — **sem** `video/x-m4v` (per `phase-03-videos/TD-13`, revisão IC-7)
 - `sizeBytes`: required, integer, `1 ≤ sizeBytes ≤ 10737418240` (per `phase-03-videos/TD-13`; `phase-03-videos/TD-02`, revisão AMB-5)
 - `partNumbers`: required, integer[], 1–100 itens, únicos, cada um em `1..totalParts` (per `phase-03-videos/TD-02`, revisão PB-2)
